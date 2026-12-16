@@ -17,17 +17,38 @@ centroids = np.load(find_file("centroids.npy")).astype(np.float32)
 query_embs = np.load(find_file("query_embeddings.npy")).astype(np.float32)
 
 with open(find_file("doc_ids.json"), "r") as f:
-    doc_ids = json.load(f)
+    doc_ids = [str(d) for d in json.load(f)]
 
 with open(find_file("queries.pkl"), "rb") as f:
     raw_queries = pickle.load(f)
-if isinstance(raw_queries, dict):
-    query_id_list = list(raw_queries.keys())
+
+if isinstance(raw_queries, pd.DataFrame):
+    id_col = next((c for c in ["query_id", "qid", "_id", "id", "query-id"] if c in raw_queries.columns), None)
+    query_id_list = raw_queries[id_col].astype(str).tolist() if id_col else raw_queries.index.astype(str).tolist()
+elif isinstance(raw_queries, pd.Series):
+    query_id_list = raw_queries.index.astype(str).tolist()
+elif isinstance(raw_queries, dict):
+    query_id_list = [str(k) for k in raw_queries.keys()]
 else:
-    query_id_list = [q[0] if isinstance(q, (list, tuple)) else q["id"] for q in raw_queries]
+    query_id_list = [str(q[0] if isinstance(q, (list, tuple)) else q.get("id", q.get("_id", q.get("query_id")))) for q in raw_queries]
 
 with open(find_file("qrels.pkl"), "rb") as f:
-    qrels = pickle.load(f)
+    raw_qrels = pickle.load(f)
+
+qrels_map = {}
+if isinstance(raw_qrels, pd.DataFrame):
+    q_col = next((c for c in ["query-id", "query_id", "qid", "id"] if c in raw_qrels.columns), raw_qrels.columns[0])
+    d_col = next((c for c in ["corpus-id", "doc_id", "docid", "docno", "pid"] if c in raw_qrels.columns), raw_qrels.columns[1])
+    s_col = next((c for c in ["score", "relevance", "rel", "label"] if c in raw_qrels.columns), None)
+    sub = raw_qrels[raw_qrels[s_col] > 0] if s_col else raw_qrels
+    for qid_val, grp in sub.groupby(q_col):
+        qrels_map[str(qid_val)] = set(grp[d_col].astype(str).tolist())
+elif isinstance(raw_qrels, dict):
+    for k, v in raw_qrels.items():
+        if isinstance(v, dict):
+            qrels_map[str(k)] = {str(dk) for dk, dv in v.items() if dv > 0}
+        else:
+            qrels_map[str(k)] = {str(dk) for dk in v}
 
 # Normalize vectors for fast cosine similarity via dot product
 centroids /= np.linalg.norm(centroids, axis=1, keepdims=True) + 1e-10
@@ -49,9 +70,8 @@ if not os.path.exists(stream_path):
     primary_cluster = np.argmax(query_embs @ centroids.T, axis=1)
     cluster_to_q = {c: np.where(primary_cluster == c)[0] for c in range(100)}
     
-    # Phase 1 Zipf order vs Phase 2 Shifted (Drift) order
     order_p1 = rng.permutation(100)
-    order_p2 = np.roll(order_p1, 50)  # Cold clusters suddenly become hot!
+    order_p2 = np.roll(order_p1, 50)
     zipf_weights = 1.0 / (np.arange(1, 101) ** 1.2)
     zipf_weights /= zipf_weights.sum()
     
@@ -94,7 +114,6 @@ for step, q_idx in enumerate(stream):
     q_vec = query_embs[q_idx]
     t0 = time.perf_counter()
     
-    # Route to top-5 partitions
     top_c = np.argsort(-(q_vec @ centroids.T))[:NPROBE]
     
     cand_scores = []
@@ -113,10 +132,8 @@ for step, q_idx in enumerate(stream):
     
     latency_ms = (time.perf_counter() - t0) * 1000.0
     
-    # Recall@10 check
     qid = query_id_list[q_idx]
-    rel = qrels.get(qid, {})
-    rel_set = set(rel.keys()) if isinstance(rel, dict) else set(rel)
+    rel_set = qrels_map.get(qid, set())
     recall = (len(set(retrieved_ids) & rel_set) / len(rel_set)) if rel_set else np.nan
     
     records.append({
@@ -130,7 +147,6 @@ for step, q_idx in enumerate(stream):
 df = pd.DataFrame(records)
 df.to_csv("results/exp1_full_ram.csv", index=False)
 
-# Cloud Cost Model ($0.015 / MB-month for RAM)
 monthly_cost = total_mb * 0.015
 
 print("\n================ EXPERIMENT 1: FULL RAM BASELINE ================")
