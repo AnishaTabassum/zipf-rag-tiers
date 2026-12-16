@@ -50,7 +50,6 @@ elif isinstance(raw_qrels, dict):
         else:
             qrels_map[str(k)] = {str(dk) for dk in v}
 
-# Normalize vectors for fast cosine similarity via dot product
 centroids /= np.linalg.norm(centroids, axis=1, keepdims=True) + 1e-10
 query_embs /= np.linalg.norm(query_embs, axis=1, keepdims=True) + 1e-10
 
@@ -63,7 +62,6 @@ for pf in part_files:
     total_bytes += os.path.getsize(dst)
 total_mb = total_bytes / (1024 * 1024)
 
-# Build deterministic Zipf + Drift query stream (3,500 queries, drift at 1,750)
 stream_path = "results/workload_stream.npy"
 if not os.path.exists(stream_path):
     rng = np.random.default_rng(42)
@@ -104,7 +102,6 @@ NPROBE = 5
 TOP_K = 10
 records = []
 
-# Warm-up 5 queries
 for q_idx in stream[:5]:
     top_c = np.argsort(-(query_embs[q_idx] @ centroids.T))[:NPROBE]
     for c in top_c:

@@ -4,9 +4,8 @@ set -e
 BUNDLE_URL="https://github.com/AnishaTabassum/zipf-rag-tiers/releases/download/v1.0-data/rag_cloud_bundle.zip"
 
 echo "=== 1. Installing system tools & Python packages ==="
-apt-get update -qq && apt-get install -y -qq unzip wget curl python3-pip python3-numpy python3-pandas python3-scipy python3-matplotlib python3-boto3
-pip install --break-system-packages --ignore-installed -q "moto[server]"
-pip install --break-system-packages -q pyarrow
+apt-get update -qq && apt-get install -y -qq unzip wget curl python3-pip
+pip install --break-system-packages --root-user-action=ignore --ignore-installed -q numpy pandas pyarrow scipy matplotlib boto3 "moto[server]"
 
 echo "=== 2. Mounting Real RAM Disk (/mnt/ram) & SSD (/mnt/ssd) ==="
 mkdir -p /mnt/ram /mnt/ssd
