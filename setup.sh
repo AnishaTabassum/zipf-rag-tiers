@@ -6,6 +6,7 @@ BUNDLE_URL="https://github.com/AnishaTabassum/zipf-rag-tiers/releases/download/v
 echo "=== 1. Installing system tools & Python packages ==="
 apt-get update -qq && apt-get install -y -qq unzip wget curl python3-pip python3-numpy python3-pandas python3-scipy python3-matplotlib python3-boto3
 pip install --break-system-packages --ignore-installed -q "moto[server]"
+pip install --break-system-packages -q pyarrow
 
 echo "=== 2. Mounting Real RAM Disk (/mnt/ram) & SSD (/mnt/ssd) ==="
 mkdir -p /mnt/ram /mnt/ssd
