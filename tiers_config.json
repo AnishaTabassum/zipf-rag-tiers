@@ -1,0 +1,54 @@
+{
+  "_comment": "Pick a profile with TIERS_PROFILE=<name> (default: killercoda). Credentials are never stored here: each profile names the environment variables that hold them.",
+  "default_profile": "killercoda",
+  "profiles": {
+    "killercoda": {
+      "description": "Development: tmpfs RAM disk, VM local disk, local moto S3 emulator (started automatically).",
+      "ram_dir": "/mnt/ram/partitions",
+      "ssd_dir": "/mnt/ssd/partitions",
+      "s3": {
+        "endpoint_url": "http://127.0.0.1:9000",
+        "region": "us-east-1",
+        "bucket": "rag-partitions",
+        "addressing_style": "path",
+        "access_key_env": "S3_ACCESS_KEY_ID",
+        "secret_key_env": "S3_SECRET_ACCESS_KEY",
+        "default_access_key": "minioadmin",
+        "default_secret_key": "minioadmin",
+        "start_local_moto": true,
+        "create_bucket": true
+      },
+      "prices": {
+        "source": "AWS list prices: EC2 r7i.large RAM, EBS gp3, S3 Standard (same as step4_workload_and_tiers.py)",
+        "ram_per_gb_month": 6.04,
+        "ssd_per_gb_month": 0.08,
+        "object_per_gb_month": 0.023,
+        "object_get_per_1000": 0.0004,
+        "object_put_per_1000": 0.005
+      }
+    },
+    "oracle": {
+      "description": "Final runs: OCI Object Storage via its Amazon S3 Compatibility API, block volume mounted as the SSD tier.",
+      "ram_dir": "/mnt/ram/partitions",
+      "ssd_dir": "/mnt/blockvol/partitions",
+      "s3": {
+        "endpoint_url": "https://<namespace>.compat.objectstorage.<region>.oraclecloud.com",
+        "region": "<region, e.g. ap-mumbai-1>",
+        "bucket": "rag-partitions",
+        "addressing_style": "path",
+        "access_key_env": "OCI_S3_ACCESS_KEY_ID",
+        "secret_key_env": "OCI_S3_SECRET_ACCESS_KEY",
+        "start_local_moto": false,
+        "create_bucket": false
+      },
+      "prices": {
+        "source": "OCI list prices, CHECK against https://www.oracle.com/cloud/price-list/ before reporting (Always Free usage is $0; these are what the same usage would cost when billed)",
+        "ram_per_gb_month": 1.095,
+        "ssd_per_gb_month": 0.0255,
+        "object_per_gb_month": 0.0255,
+        "object_get_per_1000": 0.00034,
+        "object_put_per_1000": 0.00034
+      }
+    }
+  }
+}
