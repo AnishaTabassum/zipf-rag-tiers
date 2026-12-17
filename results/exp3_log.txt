@@ -1,0 +1,32 @@
+/usr/lib/python3/dist-packages/OpenSSL/crypto.py:83: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  dsa.DSAPrivateKey, dsa.DSAPublicKey, rsa.RSAPrivateKey, rsa.RSAPublicKey
+Setup: profile=killercoda RAM=/mnt/ram/partitions SSD=/mnt/ssd/partitions object=http://127.0.0.1:9000 | RESIDENT_RAM=1 PARALLEL_FETCH=1 LEGACY_PRICES=0 (per-GB list prices of profile 'killercoda')
+1. Loading metadata, centroids, embeddings and workload stream...
+2. Computing static placement from the first 500 queries (RAM 29.38 MB / SSD 44.07 MB budgets)...
+3. Provisioning partitions across RAM (/mnt/ram), SSD (/mnt/ssd) and S3 (port 9000)...
+   - Tier 1 (RAM): 20 partitions | 28.78 MB
+   - Tier 2 (SSD): 27 partitions | 44.00 MB
+   - Tier 3 (S3) : 53 partitions | 74.13 MB
+
+4. Running Exp 3: Static Zipf-Tiering on 3500 queries (Drift at Q#1750)...
+   [Exp 3: Static Zipf-Tiering] Completed 700/3500 queries...
+   [Exp 3: Static Zipf-Tiering] Completed 1400/3500 queries...
+   [Exp 3: Static Zipf-Tiering] Completed 2100/3500 queries...
+   [Exp 3: Static Zipf-Tiering] Completed 2800/3500 queries...
+   [Exp 3: Static Zipf-Tiering] Completed 3500/3500 queries...
+
+================ EXPERIMENT 3: STATIC ZIPF-TIERING (20/30/50 by MB) ================
+Cost model               : per-GB list prices of profile 'killercoda', 1,000,000 queries/month
+Storage Footprint        : RAM 28.78 MB | SSD 44.00 MB | S3 74.13 MB
+Monthly Storage Cost     : $0.175/mo (RAM $0.170 + SSD $0.003 + S3 $0.002)
+S3 GET Cost              : $0.767/mo overall (Pre: $0.483 | Post: $1.050)
+Total Monthly Cost       : $0.942 / month
+Mean / P50 Latency       : 20.35 / 20.30 ms
+Pre / Post-Drift Mean    : 14.90 / 25.81 ms
+P95 / P99 (All)          : 39.54 / 49.05 ms
+P95 / P99 (Post-Drift)   : 42.37 / 51.35 ms
+Tier Hit % (Overall   ): RAM 34.1% | SSD 27.6% | S3 38.3%
+Tier Hit % (Pre-Drift ): RAM 49.1% | SSD 26.8% | S3 24.2%
+Tier Hit % (Post-Drift): RAM 19.2% | SSD 28.3% | S3 52.5%
+Mean Recall@10           : 0.7310
+Saved CSV                : results/exp3_static_tiering.csv

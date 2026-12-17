@@ -1,0 +1,14 @@
+Setup: profile=killercoda RAM=/mnt/ram/partitions SSD=/mnt/ssd/partitions object=http://127.0.0.1:9000 | RESIDENT_RAM=1 PARALLEL_FETCH=1 LEGACY_PRICES=0 (per-GB list prices of profile 'killercoda')
+1. Loading metadata, centroids, embeddings and workload stream...
+2. Placing all 100 partitions in the RAM tier (/mnt/ram)...
+3. Running Experiment 1 (Full RAM) on 3500 queries (Drift at Q#1750)...
+
+================ EXPERIMENT 1: FULL RAM BASELINE ================
+Total Vector Data in RAM : 146.92 MB (100/100 partitions)
+Monthly Cost             : $0.867 / month (per-GB list prices of profile 'killercoda')
+Mean / P50 Latency       : 0.93 / 0.89 ms
+Pre / Post-Drift Mean    : 0.93 / 0.93 ms
+P95 / P99 (All)          : 1.25 / 2.01 ms
+P95 / P99 (Post-Drift)   : 1.27 / 1.85 ms
+Mean Recall@10           : 0.7310
+=================================================================
