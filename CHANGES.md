@@ -97,3 +97,41 @@ drift; v1 needed 99), 0 false triggers, 98 partitions / 145 MB moved in two reba
 Full SSD is still cheaper than every tiered setup and faster than both, at this
 index size. Tiering only pays off once RAM is needed for latency or the index
 is too big for one machine's disk, which is why a larger dataset is the next step.
+
+## Experiment 5: cost-aware adaptive tiering sweep (`exp5_cost_aware_sweep.py`)
+
+Goal: **mean latency below Full SSD at a monthly cost below Full RAM**.
+
+**Placement rule** (`common.cost_aware_placement`):
+1. RAM: partitions with the most reads per MB, up to a RAM budget.
+2. Object storage: partitions read less often than their SSD/object break-even,
+   `reads/month < (ssd_price - object_price) x size_GB / price_per_GET`
+   (about 200 reads/month for a 1.5 MB partition at AWS prices).
+3. SSD: everything else.
+Prices come from the active profile in `tiers_config.json`.
+
+**Policies**, each at every RAM budget (default 5, 10, 20, 40% of index size):
+- `adaptive`: EWMA read rates + calibrated TVD drift detection (Exp 4 controller),
+  re-placing with the rule above on drift.
+- `static`: the same rule from the first 500 queries, never updated.
+- `lru`: SSD/object base placement, RAM as an LRU cache of the same MB budget.
+Plus Full SSD and Full RAM references. Everything is repeated (`REPEATS=3`) in a
+shuffled order so VM speed changes spread over all runs.
+
+**Run** (after `setup.sh`; takes about 35-40 minutes with the defaults, so start
+it in a fresh Killercoda session; results are saved after every run):
+```
+python3 exp5_cost_aware_sweep.py 2>&1 | tee results/exp5_log.txt
+```
+Shorter: `REPEATS=2 RAM_FRACS=0.10,0.20 python3 exp5_cost_aware_sweep.py`.
+
+**Outputs:** `results/exp5_runs.csv` (one row per run) and
+`results/exp5_summary.csv` (mean and std per policy and budget, with a
+`meets_goal` column).
+
+**Sandbox test** (1 repeat, budgets 10% and 20%; not the lab VM): Full SSD 17.29 ms
+and $0.011/mo, Full RAM 1.02 ms and $0.867/mo. At 20% RAM ($0.180/mo): adaptive
+11.00 ms, static 12.60 ms, LRU 14.14 ms. At 10% ($0.09/mo): 15.1-16.1 ms for all
+three. All configurations met the goal. The rule put nothing on object storage:
+every partition is read 4,000+ times/month at 1M queries/month, far above the
+~200 break-even. Expect object storage to be used only with the larger dataset.

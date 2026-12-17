@@ -502,3 +502,69 @@ def latency_lines(df, col="latency_ms"):
         f"P95 / P99 (Post-Drift)   : {np.percentile(post[col], 95):.2f} / {np.percentile(post[col], 99):.2f} ms",
     ]
     return out
+
+
+# ---------------------------------------------------------------------------
+# Cost-aware placement (Experiment 5)
+# ---------------------------------------------------------------------------
+def break_even_reads_per_month(size_mb):
+    """Reads/month below which object storage is cheaper than SSD for a partition.
+
+    SSD:    p_ssd * s
+    Object: p_obj * s + get_price * r
+    Object is cheaper when r < (p_ssd - p_obj) * s / get_price.
+    """
+    size_gb = size_mb / 1024.0
+    get_price = S3_GET_PER_1000 / 1000.0
+    return max(PRICES_PER_GB_MONTH["SSD"] - PRICES_PER_GB_MONTH["S3"], 0.0) * size_gb / get_price
+
+
+def reads_per_month(share, queries_per_month=QUERIES_PER_MONTH):
+    """Expected reads/month of each partition from its share of all probes."""
+    return np.asarray(share, dtype=np.float64) * NPROBE * queries_per_month
+
+
+def cost_aware_placement(share, part_mb, ram_budget_mb, queries_per_month=QUERIES_PER_MONTH):
+    """Place partitions by RAM budget + SSD/object break-even.
+
+    1. RAM: rank by reads per MB (latency saved per MB of RAM) and fill up to
+       ram_budget_mb.
+    2. Object storage: of the rest, partitions read less often than their
+       break-even rate (cheaper on object storage than on SSD).
+    3. SSD: everything else.
+
+    `share` is each partition's estimated share of probes (sums to 1).
+    Returns {cid: "RAM" | "SSD" | "S3"}.
+    """
+    reads = reads_per_month(share, queries_per_month)
+    tmap, ram_used = {}, 0.0
+    ranked = sorted(part_mb.keys(), key=lambda c: (-reads[c] / max(part_mb[c], 1e-9), c))
+    for cid in ranked:
+        if ram_used + part_mb[cid] <= ram_budget_mb:
+            tmap[cid] = "RAM"
+            ram_used += part_mb[cid]
+    for cid in part_mb:
+        if cid in tmap:
+            continue
+        tmap[cid] = "S3" if reads[cid] < break_even_reads_per_month(part_mb[cid]) else "SSD"
+    return tmap
+
+
+# ---------------------------------------------------------------------------
+# Drift detection helpers (shared with Experiment 5; Exp 4 keeps its own copy)
+# ---------------------------------------------------------------------------
+def probe_dist(probe_rows, num_clusters):
+    counts = np.bincount(np.asarray(probe_rows).ravel(), minlength=num_clusters).astype(np.float64)
+    return counts / counts.sum()
+
+
+def calibrate_tvd_threshold(ref_rows, num_clusters, window, rng, samples=2000, quantile=0.99, margin=1.2):
+    """TVD threshold = no-drift TVD quantile x margin (bootstrap from ref_rows)."""
+    ref_rows = np.asarray(ref_rows)
+    n = len(ref_rows)
+    tvds = np.empty(samples)
+    for b in range(samples):
+        ref_b = probe_dist(ref_rows[rng.integers(0, n, n)], num_clusters)
+        win_b = probe_dist(ref_rows[rng.integers(0, n, window)], num_clusters)
+        tvds[b] = 0.5 * np.abs(win_b - ref_b).sum()
+    return float(np.quantile(tvds, quantile) * margin)
