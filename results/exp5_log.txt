@@ -1,0 +1,70 @@
+/usr/lib/python3/dist-packages/OpenSSL/crypto.py:83: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  dsa.DSAPrivateKey, dsa.DSAPublicKey, rsa.RSAPrivateKey, rsa.RSAPublicKey
+Setup: profile=killercoda RAM=/mnt/ram/partitions SSD=/mnt/ssd/partitions object=http://127.0.0.1:9000 | RESIDENT_RAM=1 PARALLEL_FETCH=1 LEGACY_PRICES=0 (per-GB list prices of profile 'killercoda')
+1. Loading metadata, centroids, embeddings and workload stream...
+   Break-even for an average partition: 204 reads/month (1,000,000 queries/month). Profiled reads/month: min 4,000, median 32,000, max 328,000; 0 of 100 partitions below break-even.
+   [  1/42] rep 0 adaptive  RAM  10.0% | $0.095/mo | mean  13.40 ms | p99  31.86 ms | S3 hits  0.0% |  47.4s
+   [  2/42] rep 0 lru       RAM  20.0% | $0.180/mo | mean  13.29 ms | p99  32.19 ms | S3 hits  0.0% |  46.8s
+   [  3/42] rep 0 static    RAM  20.0% | $0.180/mo | mean  12.91 ms | p99  31.23 ms | S3 hits  0.0% |  45.5s
+   [  4/42] rep 0 static    RAM   5.0% | $0.053/mo | mean  18.94 ms | p99  38.69 ms | S3 hits  0.0% |  66.5s
+   [  5/42] rep 0 static    RAM  10.0% | $0.094/mo | mean  17.72 ms | p99  36.92 ms | S3 hits  0.0% |  62.3s
+   [  6/42] rep 0 full_ssd  RAM   0.0% | $0.011/mo | mean  19.02 ms | p99  37.72 ms | S3 hits  0.0% |  66.8s
+   [  7/42] rep 0 adaptive  RAM  20.0% | $0.180/mo | mean  10.86 ms | p99  29.62 ms | S3 hits  0.0% |  38.6s
+   [  8/42] rep 0 full_ram  RAM 100.0% | $0.867/mo | mean   0.92 ms | p99   1.81 ms | S3 hits  0.0% |   3.6s
+   [  9/42] rep 0 lru       RAM  40.0% | $0.353/mo | mean   8.78 ms | p99  27.16 ms | S3 hits  0.0% |  31.1s
+   [ 10/42] rep 0 lru       RAM   5.0% | $0.050/mo | mean  18.07 ms | p99  37.04 ms | S3 hits  0.0% |  63.7s
+   [ 11/42] rep 0 adaptive  RAM   5.0% | $0.053/mo | mean  16.74 ms | p99  36.87 ms | S3 hits  0.0% |  59.2s
+   [ 12/42] rep 0 adaptive  RAM  40.0% | $0.350/mo | mean   8.09 ms | p99  26.65 ms | S3 hits  0.0% |  29.0s
+   [ 13/42] rep 0 static    RAM  40.0% | $0.350/mo | mean  10.31 ms | p99  27.48 ms | S3 hits  0.0% |  36.4s
+   [ 14/42] rep 0 lru       RAM  10.0% | $0.093/mo | mean  20.32 ms | p99  43.81 ms | S3 hits  0.0% |  71.5s
+   [ 15/42] rep 1 static    RAM  20.0% | $0.180/mo | mean  15.48 ms | p99  37.63 ms | S3 hits  0.0% |  54.5s
+   [ 16/42] rep 1 static    RAM   5.0% | $0.053/mo | mean  18.70 ms | p99  39.40 ms | S3 hits  0.0% |  65.7s
+   [ 17/42] rep 1 lru       RAM   5.0% | $0.050/mo | mean  18.91 ms | p99  38.28 ms | S3 hits  0.0% |  66.8s
+   [ 18/42] rep 1 adaptive  RAM  20.0% | $0.180/mo | mean  12.11 ms | p99  33.27 ms | S3 hits  0.0% |  43.0s
+   [ 19/42] rep 1 lru       RAM  40.0% | $0.353/mo | mean  11.17 ms | p99  30.75 ms | S3 hits  0.0% |  39.5s
+   [ 20/42] rep 1 static    RAM  10.0% | $0.094/mo | mean  18.53 ms | p99  39.70 ms | S3 hits  0.0% |  65.1s
+   [ 21/42] rep 1 lru       RAM  10.0% | $0.093/mo | mean  17.38 ms | p99  38.14 ms | S3 hits  0.0% |  61.2s
+   [ 22/42] rep 1 adaptive  RAM  10.0% | $0.095/mo | mean  15.97 ms | p99  36.83 ms | S3 hits  0.0% |  56.5s
+   [ 23/42] rep 1 static    RAM  40.0% | $0.350/mo | mean  10.63 ms | p99  29.95 ms | S3 hits  0.0% |  37.5s
+   [ 24/42] rep 1 full_ram  RAM 100.0% | $0.867/mo | mean   0.99 ms | p99   2.26 ms | S3 hits  0.0% |   3.8s
+   [ 25/42] rep 1 lru       RAM  20.0% | $0.180/mo | mean  13.98 ms | p99  33.70 ms | S3 hits  0.0% |  49.3s
+   [ 26/42] rep 1 full_ssd  RAM   0.0% | $0.011/mo | mean  18.75 ms | p99  38.13 ms | S3 hits  0.0% |  65.8s
+   [ 27/42] rep 1 adaptive  RAM   5.0% | $0.053/mo | mean  16.56 ms | p99  36.03 ms | S3 hits  0.0% |  58.5s
+   [ 28/42] rep 1 adaptive  RAM  40.0% | $0.350/mo | mean   8.75 ms | p99  26.07 ms | S3 hits  0.0% |  31.2s
+   [ 29/42] rep 2 static    RAM  10.0% | $0.094/mo | mean  17.60 ms | p99  38.34 ms | S3 hits  0.0% |  61.9s
+   [ 30/42] rep 2 adaptive  RAM   5.0% | $0.053/mo | mean  16.23 ms | p99  35.43 ms | S3 hits  0.0% |  57.3s
+   [ 31/42] rep 2 lru       RAM  40.0% | $0.353/mo | mean   9.72 ms | p99  28.14 ms | S3 hits  0.0% |  34.4s
+   [ 32/42] rep 2 full_ssd  RAM   0.0% | $0.011/mo | mean  20.96 ms | p99  46.36 ms | S3 hits  0.0% |  73.6s
+   [ 33/42] rep 2 static    RAM  20.0% | $0.180/mo | mean  14.72 ms | p99  33.22 ms | S3 hits  0.0% |  52.0s
+   [ 34/42] rep 2 lru       RAM   5.0% | $0.050/mo | mean  19.26 ms | p99  41.74 ms | S3 hits  0.0% |  68.1s
+   [ 35/42] rep 2 static    RAM   5.0% | $0.053/mo | mean  16.92 ms | p99  37.02 ms | S3 hits  0.0% |  59.4s
+   [ 36/42] rep 2 adaptive  RAM  20.0% | $0.180/mo | mean  11.09 ms | p99  29.88 ms | S3 hits  0.0% |  39.3s
+   [ 37/42] rep 2 lru       RAM  10.0% | $0.093/mo | mean  18.88 ms | p99  41.33 ms | S3 hits  0.0% |  66.4s
+   [ 38/42] rep 2 adaptive  RAM  40.0% | $0.350/mo | mean   8.54 ms | p99  26.32 ms | S3 hits  0.0% |  30.5s
+   [ 39/42] rep 2 full_ram  RAM 100.0% | $0.867/mo | mean   1.13 ms | p99   2.51 ms | S3 hits  0.0% |   4.4s
+   [ 40/42] rep 2 lru       RAM  20.0% | $0.180/mo | mean  15.86 ms | p99  37.25 ms | S3 hits  0.0% |  55.9s
+   [ 41/42] rep 2 static    RAM  40.0% | $0.350/mo | mean   9.81 ms | p99  27.90 ms | S3 hits  0.0% |  34.6s
+   [ 42/42] rep 2 adaptive  RAM  10.0% | $0.095/mo | mean  15.06 ms | p99  35.61 ms | S3 hits  0.0% |  53.3s
+
+================ EXPERIMENT 5: COST-AWARE SWEEP (3 repeats, 2058s) ================
+Cost model: per-GB list prices of profile 'killercoda', 1,000,000 queries/month. Mean +- std over repeats.
+Goal: mean latency < Full SSD (19.57 ms) and cost < Full RAM ($0.867/mo)
+
+policy        RAM  $/month        mean ms         p99 ms        post ms  S3 hit%  goal
+adaptive     5.0%    0.053   16.51+- 0.26   36.11+- 0.72   16.78+- 0.61      0.0  YES
+adaptive    10.0%    0.095   14.81+- 1.30   34.77+- 2.59   15.57+- 1.39      0.0  YES
+adaptive    20.0%    0.180   11.35+- 0.67   30.93+- 2.04   12.40+- 0.89      0.0  YES
+adaptive    40.0%    0.350    8.46+- 0.34   26.35+- 0.30    8.96+- 0.47      0.0  YES
+full_ram   100.0%    0.867    1.01+- 0.10    2.19+- 0.36    0.99+- 0.12      0.0  -
+full_ssd     0.0%    0.011   19.57+- 1.20   40.74+- 4.87   19.29+- 2.87      0.0  -
+lru          5.0%    0.050   18.75+- 0.61   39.02+- 2.43   18.16+- 0.43      0.0  YES
+lru         10.0%    0.093   18.86+- 1.47   41.09+- 2.84   18.85+- 1.72      0.0  YES
+lru         20.0%    0.180   14.38+- 1.33   34.38+- 2.60   14.27+- 1.06      0.0  YES
+lru         40.0%    0.353    9.89+- 1.20   28.68+- 1.86   10.10+- 1.07      0.0  YES
+static       5.0%    0.053   18.19+- 1.10   38.37+- 1.22   19.17+- 1.55      0.0  YES
+static      10.0%    0.094   17.95+- 0.51   38.32+- 1.39   19.10+- 0.77      0.0  YES
+static      20.0%    0.180   14.37+- 1.32   34.03+- 3.28   17.42+- 1.82      0.0  YES
+static      40.0%    0.350   10.25+- 0.41   28.44+- 1.32   12.69+- 0.65      0.0  YES
+
+Adaptive drift detection: false triggers 0 over 12 runs; detection delay 49-49 queries
+Saved: results/exp5_runs.csv, results/exp5_summary.csv
