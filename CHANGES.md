@@ -18,7 +18,11 @@ from the folder that holds `cloud_workspace/`). New options:
 | `REF_WINDOW` | `300` | Exp 4: queries used to rebuild the reference after a rebalance |
 | `REFINE_REBALANCE` | `1` | Exp 4: rebalance again once that reference is complete |
 
-To reproduce the v1 measurement setup: `RESIDENT_RAM=0 PARALLEL_FETCH=0 LEGACY_PRICES=1 DRIFT_TVD_THRESHOLD=0.32`.
+To measure the way v1 did (file re-read on every RAM probe, sequential fetch,
+v1 prices): `RESIDENT_RAM=0 PARALLEL_FETCH=0 LEGACY_PRICES=1`. This does **not**
+reproduce v1's Exp 3 and Exp 4 exactly: budgets are now in MB, and Exp 4 rebuilds
+its reference differently, even with `DRIFT_TVD_THRESHOLD=0.32`. To get the v1
+numbers, run the v1 scripts from `main`.
 
 ## Switching to Oracle Cloud
 
@@ -44,6 +48,17 @@ model, so every experiment measures the same way.
   25x (SSD) and 10x (S3 storage) the real ones.
 - **Clean tier directories** before each run; v1 results depended on which
   experiment ran before.
+
+### `step4_workload_and_tiers.py` marked as legacy
+It builds a different workload (10k queries, Zipf 1.0, 5-partition swap) and a
+simulated S3 latency that no experiment uses. The experiments use the stream in
+`common.py` (Zipf 1.2, full ranking flip at Q1750). The script now says so and
+is not needed to run Exp 1-4.
+
+### Object storage client
+Checksum headers are only sent when an operation requires them, so uploads work
+against S3-compatible stores such as Oracle's that reject boto3's default
+checksums.
 
 ### Experiment 3
 - RAM / SSD budgets are 20% / 30% of the index **in MB**, not 20 / 30 partitions.

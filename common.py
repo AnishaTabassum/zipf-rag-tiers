@@ -281,11 +281,19 @@ def connect_s3(ws, upload_all=True):
     if "<" in S3_ENDPOINT or "<" in _S3_CFG["region"]:
         raise RuntimeError(f"Fill in endpoint_url and region for profile '{PROFILE_NAME}' in tiers_config.json.")
 
+    cfg = {"max_pool_connections": 16, "s3": {"addressing_style": _S3_CFG.get("addressing_style", "path")}}
+    # boto3 >= 1.36 adds CRC checksum headers to every upload by default; some
+    # S3-compatible stores (OCI's S3 Compatibility API among them) reject them.
+    # Only send / check checksums when the operation requires it.
+    try:
+        client_cfg = Config(request_checksum_calculation="when_required",
+                            response_checksum_validation="when_required", **cfg)
+    except TypeError:  # older botocore without these options: nothing to turn off
+        client_cfg = Config(**cfg)
     s3 = boto3.client(
         "s3", endpoint_url=S3_ENDPOINT,
         aws_access_key_id=access_key, aws_secret_access_key=secret_key,
-        region_name=_S3_CFG["region"],
-        config=Config(max_pool_connections=16, s3={"addressing_style": _S3_CFG.get("addressing_style", "path")}),
+        region_name=_S3_CFG["region"], config=client_cfg,
     )
     if _S3_CFG.get("start_local_moto", False):
         try:

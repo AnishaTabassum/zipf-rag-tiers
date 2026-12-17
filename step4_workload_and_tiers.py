@@ -1,3 +1,12 @@
+"""LEGACY - not used by Experiments 1-4.
+
+This early script builds its own 10,000-query trace (Zipf s=1.0, top-5 / rank 60-64
+swap) and a tier_config.json with a SIMULATED S3 latency (28 ms + 8 ms/MB).
+Neither output is read by exp1-exp4. The experiments use the stream generated
+in common.py (Zipf alpha=1.2, whole ranking rotated by 50 at query 1750) and
+measure real tier reads. Describe that workload, not this one, in reports.
+Kept only for history; you do not need to run it.
+"""
 import json
 import time
 import numpy as np
@@ -12,6 +21,7 @@ NPROBE = 5
 
 np.random.seed(SEED)
 
+print("NOTE: legacy script - its trace and tier_config.json are not used by exp1-exp4 (see docstring).")
 print("1. Loading partitions, embeddings, and queries...")
 meta_df = pd.read_pickle("data/partitions_meta.pkl")
 queries_df = pd.read_pickle("data/queries.pkl")
