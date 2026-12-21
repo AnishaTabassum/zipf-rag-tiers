@@ -1,0 +1,7 @@
+# Dataset preparation on your own computer (prepare_dataset.py).
+# For a CPU-only PyTorch (smaller download) install torch first with:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+# For an NVIDIA GPU see https://pytorch.org/get-started/locally/
+numpy>=1.26
+torch>=2.2
+transformers>=4.40

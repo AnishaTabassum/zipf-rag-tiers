@@ -31,14 +31,37 @@ Measurement switches (environment variables, 1 = on, 0 = off):
 
 Set all three to the v1 values (RESIDENT_RAM=0 PARALLEL_FETCH=0
 LEGACY_PRICES=1) to reproduce the original measurement setup.
+
+Dataset and output (environment variables):
+
+  WORKSPACE=cloud_workspace   folder with the partitions and data files. A
+                              workspace built by prepare_dataset.py has a
+                              manifest.json (size, nprobe); the original 100k
+                              bundle has none and runs exactly as before.
+  NPROBE=<n>                  override the manifest's nprobe (default 5 without one)
+  QUERIES_PER_PHASE=1750      stream length is 2 x this; drift at the midpoint
+  RESULTS_DIR=results         where the experiments write CSVs
+  S3_PREFIX=<name>/           object-key prefix, so several datasets can share
+                              one bucket (default: dataset name, or none for the
+                              original 100k bundle)
+  RAM_FILE_COPY=0             also keep a file copy of RAM-tier partitions in
+                              RAM_DIR (tmpfs). Default: only when RESIDENT_RAM=0,
+                              the one case where it is read. Saves memory on
+                              small VMs; measurements are the same.
+  ALLOW_OVER_BUDGET=0         profiles with monthly_request_budget (oracle) stop
+                              before going over the free object-storage request
+                              allowance; 1 lets them continue.
 """
+import atexit
 import glob
 import io
 import json
 import os
 import pickle
+import re
 import shutil
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -53,23 +76,58 @@ def _env_flag(name, default):
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-NPROBE = 5
 TOP_K = 10
-N_PARTITIONS = 100
-DRIFT_AT = 1750                 # first post-drift query index
-QUERIES_PER_PHASE = 1750
 ZIPF_ALPHA = 1.2
 STREAM_SEED = 42
 
+# Dataset: the workspace folder, and its manifest.json if prepare_dataset.py built it
+WORKSPACE = os.environ.get("WORKSPACE", "cloud_workspace")
+
+
+def _load_manifest():
+    for p in [os.path.join(WORKSPACE, "manifest.json")] + sorted(glob.glob(os.path.join(WORKSPACE, "*", "manifest.json"))):
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as f:
+                return json.load(f)
+    return None
+
+
+MANIFEST = _load_manifest()              # None for the original 100k bundle
+DATASET_NAME = MANIFEST["name"] if MANIFEST else "nq-100k (original bundle)"
+NPROBE = int(os.environ.get("NPROBE") or (MANIFEST or {}).get("nprobe", 5))
+QUERIES_PER_PHASE = int(os.environ.get("QUERIES_PER_PHASE", "1750"))
+DRIFT_AT = QUERIES_PER_PHASE             # first post-drift query index
+RESULTS_DIR = os.environ.get("RESULTS_DIR", "results")
+os.makedirs(RESULTS_DIR, exist_ok=True)
+
+
+def result_path(name):
+    """Path of an output file inside RESULTS_DIR."""
+    return os.path.join(RESULTS_DIR, name)
+
+
 # Storage locations, object-store endpoint, credential sources and prices come
 # from tiers_config.json; pick a profile with TIERS_PROFILE (killercoda, oracle).
+# String values may use ${VAR} or ${VAR:-default} to read environment variables.
+def _expand_env(obj):
+    if isinstance(obj, dict):
+        return {k: _expand_env(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_expand_env(v) for v in obj]
+    if isinstance(obj, str):
+        return re.sub(r"\$\{(\w+)(?::-([^}]*))?\}",
+                      lambda m: os.environ.get(m.group(1)) or (m.group(2) if m.group(2) is not None else m.group(0)),
+                      obj)
+    return obj
+
+
 _CONFIG_PATH = os.environ.get("TIERS_CONFIG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tiers_config.json"))
 with open(_CONFIG_PATH, "r") as _f:
     _CONFIG = json.load(_f)
 PROFILE_NAME = os.environ.get("TIERS_PROFILE", _CONFIG["default_profile"])
 if PROFILE_NAME not in _CONFIG["profiles"]:
     raise KeyError(f"TIERS_PROFILE={PROFILE_NAME!r} not in {_CONFIG_PATH} (have: {list(_CONFIG['profiles'])})")
-PROFILE = _CONFIG["profiles"][PROFILE_NAME]
+PROFILE = _expand_env(_CONFIG["profiles"][PROFILE_NAME])
 _S3_CFG = PROFILE["s3"]
 
 # Environment variables still override the config (handy for quick tests)
@@ -77,11 +135,15 @@ RAM_DIR = os.environ.get("RAM_DIR", PROFILE["ram_dir"])
 SSD_DIR = os.environ.get("SSD_DIR", PROFILE["ssd_dir"])
 S3_ENDPOINT = os.environ.get("S3_ENDPOINT", _S3_CFG["endpoint_url"])
 S3_BUCKET = os.environ.get("S3_BUCKET", _S3_CFG["bucket"])
-WORKSPACE = os.environ.get("WORKSPACE", "cloud_workspace")
+S3_PREFIX = os.environ.get("S3_PREFIX", f"{MANIFEST['name']}/" if MANIFEST else "")
 
 RESIDENT_RAM = _env_flag("RESIDENT_RAM", True)
 PARALLEL_FETCH = _env_flag("PARALLEL_FETCH", True)
 LEGACY_PRICES = _env_flag("LEGACY_PRICES", False)
+RAM_FILE_COPY = _env_flag("RAM_FILE_COPY", not RESIDENT_RAM)
+if not RESIDENT_RAM:
+    RAM_FILE_COPY = True                 # the RAM tier is read from these files
+ALLOW_OVER_BUDGET = _env_flag("ALLOW_OVER_BUDGET", False)
 
 QUERIES_PER_MONTH = 1_000_000
 
@@ -119,9 +181,11 @@ def price_label():
 
 
 def describe_setup():
-    return (f"profile={PROFILE_NAME} RAM={RAM_DIR} SSD={SSD_DIR} object={S3_ENDPOINT} | "
+    return (f"dataset={DATASET_NAME} workspace={WORKSPACE} nprobe={NPROBE} "
+            f"stream=2x{QUERIES_PER_PHASE} results={RESULTS_DIR} | "
+            f"profile={PROFILE_NAME} RAM={RAM_DIR} SSD={SSD_DIR} object={S3_ENDPOINT}/{S3_BUCKET}/{S3_PREFIX} | "
             f"RESIDENT_RAM={int(RESIDENT_RAM)} PARALLEL_FETCH={int(PARALLEL_FETCH)} "
-            f"LEGACY_PRICES={int(LEGACY_PRICES)} ({price_label()})")
+            f"RAM_FILE_COPY={int(RAM_FILE_COPY)} LEGACY_PRICES={int(LEGACY_PRICES)} ({price_label()})")
 
 
 # ---------------------------------------------------------------------------
@@ -164,16 +228,41 @@ def _qrels_map(raw_qrels):
     return qrels
 
 
-def make_stream(query_embs, centroids, path="results/workload_stream.npy"):
-    """Deterministic Zipf stream with one abrupt drift (identical to v1)."""
+def stream_path(num_clusters):
+    """Where the query stream of this dataset and stream length is cached."""
+    if MANIFEST is None and QUERIES_PER_PHASE == 1750 and num_clusters == 100:
+        return os.path.join("results", "workload_stream.npy")      # original, committed stream
+    version = "v1" if MANIFEST is None else "v2"
+    return os.path.join(WORKSPACE, "streams",
+                        f"stream_{version}_q{QUERIES_PER_PHASE}_a{ZIPF_ALPHA}_s{STREAM_SEED}.npy")
+
+
+def make_stream(query_embs, centroids, path=None):
+    """Deterministic Zipf stream with one abrupt drift at the midpoint.
+
+    v1 (original 100k bundle, identical to the committed stream): Zipf over
+    all partitions; a partition with no query whose nearest centroid it is
+    gets a random query instead.
+    v2 (datasets from prepare_dataset.py): Zipf over the partitions that are
+    the nearest centroid of at least one query. With many partitions a large
+    share have no such query, and v1 would turn their draws into random
+    queries, flattening the Zipf curve.
+    In both, the drift rotates the popularity ranking by half its length.
+    """
+    num_clusters = len(centroids)
+    path = path or stream_path(num_clusters)
     if os.path.exists(path):
         return np.load(path)
     rng = np.random.default_rng(STREAM_SEED)
     primary_cluster = np.argmax(query_embs @ centroids.T, axis=1)
-    cluster_to_q = {c: np.where(primary_cluster == c)[0] for c in range(N_PARTITIONS)}
-    order_p1 = rng.permutation(N_PARTITIONS)
-    order_p2 = np.roll(order_p1, 50)
-    zipf_weights = 1.0 / (np.arange(1, N_PARTITIONS + 1) ** ZIPF_ALPHA)
+    cluster_to_q = {c: np.where(primary_cluster == c)[0] for c in range(num_clusters)}
+    if MANIFEST is None:
+        ranked = np.arange(num_clusters)
+    else:
+        ranked = np.array([c for c in range(num_clusters) if len(cluster_to_q[c])])
+    order_p1 = rng.permutation(ranked)
+    order_p2 = np.roll(order_p1, len(ranked) // 2)
+    zipf_weights = 1.0 / (np.arange(1, len(ranked) + 1) ** ZIPF_ALPHA)
     zipf_weights /= zipf_weights.sum()
     stream = []
     for phase_order in [order_p1, order_p2]:
@@ -194,10 +283,16 @@ def load_workspace():
     query_embs = np.load(find_file("query_embeddings.npy")).astype(np.float32)
     with open(find_file("doc_ids.json"), "r") as f:
         doc_ids = [str(d) for d in json.load(f)]
-    with open(find_file("queries.pkl"), "rb") as f:
-        query_id_list = _query_ids(pickle.load(f))
-    with open(find_file("qrels.pkl"), "rb") as f:
-        qrels = _qrels_map(pickle.load(f))
+    if MANIFEST is not None:   # prepare_dataset.py writes JSON (no pandas pickles)
+        with open(find_file("queries.json"), "r", encoding="utf-8") as f:
+            query_id_list = _query_ids(json.load(f))
+        with open(find_file("qrels.json"), "r", encoding="utf-8") as f:
+            qrels = _qrels_map(json.load(f))
+    else:
+        with open(find_file("queries.pkl"), "rb") as f:
+            query_id_list = _query_ids(pickle.load(f))
+        with open(find_file("qrels.pkl"), "rb") as f:
+            qrels = _qrels_map(pickle.load(f))
 
     centroids /= np.linalg.norm(centroids, axis=1, keepdims=True) + 1e-10
     query_embs /= np.linalg.norm(query_embs, axis=1, keepdims=True) + 1e-10
@@ -209,7 +304,15 @@ def load_workspace():
         part_path[cid] = pf
         part_mb[cid] = os.path.getsize(pf) / (1024 * 1024)
 
+    if len(part_path) != len(centroids):
+        raise RuntimeError(f"{WORKSPACE} has {len(part_path)} partition files but {len(centroids)} centroids")
+
     stream = make_stream(query_embs, centroids)
+    # keep a copy of the stream next to the results it produced
+    # (never over the committed stream of the original bundle in results/)
+    src, dst = stream_path(len(centroids)), result_path("workload_stream.npy")
+    if os.path.abspath(dst) not in (os.path.abspath(src), os.path.abspath(os.path.join("results", "workload_stream.npy"))):
+        np.save(dst, stream)
     # nprobe partitions of every query in the stream (needed by the
     # controllers and by the static profiler)
     probes = np.argsort(-(query_embs[stream] @ centroids.T), axis=1)[:, :NPROBE]
@@ -262,6 +365,96 @@ def parse_npz(src):
     return embs, idxs
 
 
+class RequestLedger:
+    """Counts object-storage HTTP requests (GET, PUT, LIST, DELETE, ...).
+
+    Every request this process sends is counted. For profiles with a
+    monthly_request_budget (oracle: the Always Free 50,000/month), a ledger
+    file keeps the month's total across runs on this machine, and a request
+    that would go over the budget raises an error unless ALLOW_OVER_BUDGET=1.
+    The ledger only sees requests from this machine; the OCI console shows the
+    tenancy's real usage.
+    """
+
+    def __init__(self, budget, path):
+        self.budget = budget
+        self.path = path
+        self.run = 0
+        self.lock = threading.Lock()
+        self.month = time.strftime("%Y-%m")
+        self.month_start = self._read()
+        self._unsaved = 0
+        self._registered = False
+
+    def _read(self):
+        try:
+            with open(self.path, "r") as f:
+                return int(json.load(f).get(time.strftime("%Y-%m"), 0))
+        except (OSError, ValueError):
+            return 0
+
+    def month_total(self):
+        return self.month_start + self.run
+
+    def remaining(self):
+        return None if self.budget is None else self.budget - self.month_total()
+
+    def save(self):
+        if self.budget is None or self.run == 0:
+            return
+        with self.lock:
+            try:
+                with open(self.path, "r") as f:
+                    data = json.load(f)
+            except (OSError, ValueError):
+                data = {}
+            data[self.month] = self.month_total()
+            tmp = self.path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(data, f, indent=1)
+            os.replace(tmp, self.path)
+            self._unsaved = 0
+
+    def on_request(self, **kwargs):
+        with self.lock:
+            if self.budget is not None and not ALLOW_OVER_BUDGET and self.month_total() >= self.budget:
+                raise RuntimeError(
+                    f"Object-storage request budget reached: {self.month_total():,} of {self.budget:,} this month "
+                    f"(ledger {self.path}). Set ALLOW_OVER_BUDGET=1 to continue (requests over the Always Free "
+                    f"allowance are billed, or taken from trial credits).")
+            self.run += 1
+            self._unsaved += 1
+        if self._unsaved >= 200:
+            self.save()
+        return None          # must return None, or botocore treats it as the response
+
+    def report(self):
+        if self.run == 0:
+            return
+        self.save()
+        msg = f"Object-storage requests: {self.run:,} this run"
+        if self.budget is not None:
+            msg += f"; {self.month_total():,} of {self.budget:,} this month on this machine"
+        print(msg, flush=True)
+
+
+_budget = _S3_CFG.get("monthly_request_budget")
+LEDGER = RequestLedger(int(_budget) if _budget else None,
+                       os.environ.get("S3_LEDGER", os.path.join(os.path.expanduser("~"), ".zipf_rag_s3_requests.json")))
+atexit.register(LEDGER.report)
+
+
+def s3_key(cid):
+    return f"{S3_PREFIX}partition_{cid:03d}.npz"
+
+
+def list_keys(s3, prefix=S3_PREFIX):
+    keys = set()
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=S3_BUCKET, Prefix=prefix):
+        keys.update(o["Key"] for o in page.get("Contents", []))
+    return keys
+
+
 def connect_s3(ws, upload_all=True):
     """Connect to the object store of the selected profile and upload partitions.
 
@@ -278,8 +471,11 @@ def connect_s3(ws, upload_all=True):
         raise RuntimeError(
             f"Object-store credentials missing: set {_S3_CFG['access_key_env']} and "
             f"{_S3_CFG['secret_key_env']} for profile '{PROFILE_NAME}'.")
-    if "<" in S3_ENDPOINT or "<" in _S3_CFG["region"]:
-        raise RuntimeError(f"Fill in endpoint_url and region for profile '{PROFILE_NAME}' in tiers_config.json.")
+    if any(ch in S3_ENDPOINT + _S3_CFG["region"] + S3_BUCKET for ch in "<$"):
+        raise RuntimeError(
+            f"Object-store endpoint/region/bucket not set for profile '{PROFILE_NAME}': "
+            f"endpoint={S3_ENDPOINT} region={_S3_CFG['region']} bucket={S3_BUCKET}. "
+            f"For oracle, `source ~/oci.env` first (see oracle/oci.env.example).")
 
     cfg = {"max_pool_connections": 16, "s3": {"addressing_style": _S3_CFG.get("addressing_style", "path")}}
     # boto3 >= 1.36 adds CRC checksum headers to every upload by default; some
@@ -295,6 +491,7 @@ def connect_s3(ws, upload_all=True):
         aws_access_key_id=access_key, aws_secret_access_key=secret_key,
         region_name=_S3_CFG["region"], config=client_cfg,
     )
+    s3.meta.events.register("before-send.s3", LEDGER.on_request)
     if _S3_CFG.get("start_local_moto", False):
         try:
             s3.list_buckets()
@@ -311,11 +508,12 @@ def connect_s3(ws, upload_all=True):
         except Exception:
             pass
     if upload_all:
-        existing = {o["Key"] for o in s3.list_objects_v2(Bucket=S3_BUCKET).get("Contents", [])}
-        for cid, pf in ws["part_path"].items():
-            key = os.path.basename(pf)
-            if key not in existing:
-                s3.upload_file(pf, S3_BUCKET, key)
+        existing = list_keys(s3)
+        todo = [(cid, pf) for cid, pf in ws["part_path"].items() if s3_key(cid) not in existing]
+        if todo:
+            print(f"   Uploading {len(todo)} partitions to {S3_BUCKET}/{S3_PREFIX} (first run only)...", flush=True)
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                list(pool.map(lambda t: s3.upload_file(t[1], S3_BUCKET, s3_key(t[0])), todo))
     return s3
 
 
@@ -354,9 +552,10 @@ class TierStore:
         self.ram_cache.clear()
         for cid, tier in self.tier_map.items():
             if tier == "RAM":
-                shutil.copy2(self.ws["part_path"][cid], os.path.join(RAM_DIR, self._fname(cid)))
+                if RAM_FILE_COPY:
+                    shutil.copy2(self.ws["part_path"][cid], os.path.join(RAM_DIR, self._fname(cid)))
                 if RESIDENT_RAM:
-                    self.ram_cache[cid] = parse_npz(os.path.join(RAM_DIR, self._fname(cid)))
+                    self.ram_cache[cid] = parse_npz(self.ws["part_path"][cid])
             elif tier == "SSD":
                 shutil.copy2(self.ws["part_path"][cid], os.path.join(SSD_DIR, self._fname(cid)))
 
@@ -384,7 +583,7 @@ class TierStore:
         return parse_npz(io.BytesIO(raw))
 
     def _read_s3(self, cid):
-        resp = self.s3.get_object(Bucket=S3_BUCKET, Key=self._fname(cid))
+        resp = self.s3.get_object(Bucket=S3_BUCKET, Key=s3_key(cid))
         return parse_npz(io.BytesIO(resp["Body"].read()))
 
     def _read(self, cid):
@@ -420,15 +619,30 @@ class TierStore:
             ram_p, ssd_p = os.path.join(RAM_DIR, fname), os.path.join(SSD_DIR, fname)
 
             if new_t in ("RAM", "SSD"):
-                dst = ram_p if new_t == "RAM" else ssd_p
-                src = ssd_p if old_t == "SSD" else ram_p if old_t == "RAM" else None
-                if src is not None and os.path.exists(src):
-                    shutil.copy2(src, dst)
+                # local source of the data: the old tier's copy, if there is one
+                if old_t == "SSD" and os.path.exists(ssd_p):
+                    src = ssd_p
+                elif old_t == "RAM":
+                    # RAM -> SSD writes the in-memory partition out; when no tmpfs
+                    # copy is kept, the workspace file holds the same bytes
+                    src = ram_p if os.path.exists(ram_p) else self.ws["part_path"][cid]
                 else:
-                    resp = self.s3.get_object(Bucket=S3_BUCKET, Key=fname)
-                    with open(dst, "wb") as f:
-                        f.write(resp["Body"].read())
+                    src = None
+                if src is None:   # promotion from object storage: one GET
+                    resp = self.s3.get_object(Bucket=S3_BUCKET, Key=s3_key(cid))
+                    src = io.BytesIO(resp["Body"].read())
                     gets += 1
+                if new_t == "SSD" or RAM_FILE_COPY:
+                    dst = ssd_p if new_t == "SSD" else ram_p
+                    if isinstance(src, io.BytesIO):
+                        with open(dst, "wb") as f:
+                            f.write(src.getbuffer())
+                    else:
+                        shutil.copy2(src, dst)
+                if new_t == "RAM" and RESIDENT_RAM:
+                    if isinstance(src, io.BytesIO):
+                        src.seek(0)
+                    self.ram_cache[cid] = parse_npz(src)
             # remove the old copy (S3 keeps the durable copy)
             if old_t == "RAM" and os.path.exists(ram_p):
                 os.remove(ram_p)
@@ -437,8 +651,6 @@ class TierStore:
 
             if old_t == "RAM":
                 self.ram_cache.pop(cid, None)
-            if new_t == "RAM" and RESIDENT_RAM:
-                self.ram_cache[cid] = parse_npz(ram_p)
 
             moved += 1
             moved_mb += self.ws["part_mb"][cid]
@@ -495,11 +707,14 @@ def hit_pct(df):
 
 def latency_lines(df, col="latency_ms"):
     pre, post = df[df["phase"] == "Pre-Drift"], df[df["phase"] == "Post-Drift"]
+
+    def pct(x, q):
+        return np.percentile(x, q) if len(x) else float("nan")
     out = [
         f"Mean / P50 Latency       : {df[col].mean():.2f} / {df[col].median():.2f} ms",
         f"Pre / Post-Drift Mean    : {pre[col].mean():.2f} / {post[col].mean():.2f} ms",
-        f"P95 / P99 (All)          : {np.percentile(df[col], 95):.2f} / {np.percentile(df[col], 99):.2f} ms",
-        f"P95 / P99 (Post-Drift)   : {np.percentile(post[col], 95):.2f} / {np.percentile(post[col], 99):.2f} ms",
+        f"P95 / P99 (All)          : {pct(df[col], 95):.2f} / {pct(df[col], 99):.2f} ms",
+        f"P95 / P99 (Post-Drift)   : {pct(post[col], 95):.2f} / {pct(post[col], 99):.2f} ms",
     ]
     return out
 

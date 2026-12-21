@@ -26,11 +26,9 @@ numbers, run the v1 scripts from `main`.
 
 ## Switching to Oracle Cloud
 
-1. Fill in `endpoint_url` (`https://<namespace>.compat.objectstorage.<region>.oraclecloud.com`),
-   `region` and `ssd_dir` (the block-volume mount) in the `oracle` profile of `tiers_config.json`.
-2. Create the bucket in the OCI console and a Customer Secret Key for the S3 Compatibility API.
-3. `export OCI_S3_ACCESS_KEY_ID=... OCI_S3_SECRET_ACCESS_KEY=...` (keys are never written to the config).
-4. Check the `oracle` prices against Oracle's price list, then run with `TIERS_PROFILE=oracle`.
+Follow `docs/ORACLE_WALKTHROUGH.md`. The `oracle` profile reads the endpoint, region,
+bucket and keys from `~/oci.env` (template: `oracle/oci.env.example`); nothing in
+`tiers_config.json` needs editing.
 
 ## What changed
 
@@ -135,3 +133,73 @@ and $0.011/mo, Full RAM 1.02 ms and $0.867/mo. At 20% RAM ($0.180/mo): adaptive
 three. All configurations met the goal. The rule put nothing on object storage:
 every partition is read 4,000+ times/month at 1M queries/month, far above the
 ~200 break-even. Expect object storage to be used only with the larger dataset.
+
+## Larger datasets and Oracle Cloud
+
+Step-by-step guide for running everything: **`docs/ORACLE_WALKTHROUGH.md`**.
+Nothing changes for the original 100k bundle on Killercoda: `setup.sh` and the
+experiment commands work as before, and the query stream is identical (checked
+against the committed `results/workload_stream.npy`).
+
+### New: `prepare_dataset.py` (run on your own computer)
+Builds a dataset of any size from BEIR Natural Questions, replacing
+step1 -> step2 -> step3 -> pack_for_cloud.py for sizes other than 100k:
+`python prepare_dataset.py --preset nq-1m` (1M passages, 1,000 partitions) or
+`--preset nq-full` (all 2,681,468, 2,048 partitions), or `--name/--docs/--partitions`.
+- Same selection rule (all ground-truth passages + first passages of the corpus),
+  same model and pooling as step1/step2.
+- Streams the corpus instead of holding it in memory; embeddings go to a
+  memory-mapped file with checkpoints, so an interrupted run resumes.
+- k-means is trained on a sample (default 300k vectors) and assigns every passage
+  in chunks, so 2.7M x 2,048 fits in laptop memory.
+- **nprobe is chosen per dataset**: exact Recall@10 for nprobe 1..64 and for
+  exhaustive search, smallest nprobe reaching 95% of exhaustive (`--recall-target`).
+  Fixed nprobe=5 would read 5% of the index at 100 partitions but 0.5% at 1,000.
+- Writes `manifest.json` (sizes, nprobe, recall table) and JSON queries/qrels
+  (no pandas pickles, so no version issues between machines), packs a `.tar` + sha256.
+
+### Experiments (`common.py`, exp1-exp5)
+- `WORKSPACE` selects the dataset; nprobe comes from its manifest (`NPROBE` overrides).
+- `RESULTS_DIR` (default `results`) is where CSVs go; the run scripts give each run its own folder.
+- `QUERIES_PER_PHASE` sets the stream length (default 1750, as before).
+- **Stream v2 for new datasets**: Zipf over the partitions that are the nearest
+  centroid of at least one query. With 1,000+ partitions many have no such query,
+  and v1 turned their draws into random queries, flattening the Zipf curve. The
+  drift still rotates the ranking by half. The original bundle keeps v1.
+- Number of partitions is read from the data (was fixed at 100).
+- Object keys get a per-dataset prefix (`S3_PREFIX`, default `<dataset>/`), so one
+  bucket holds several datasets; bucket listing is paginated (>1,000 objects) and
+  uploads run in parallel.
+- **Request counter**: every object-storage request is counted. With the oracle
+  profile, a ledger in `~/.zipf_rag_s3_requests.json` keeps the month's total and
+  requests stop at the Always Free 50,000/month unless `ALLOW_OVER_BUDGET=1`.
+- `RAM_FILE_COPY`: with `RESIDENT_RAM=1` (default) the tmpfs file copy of RAM-tier
+  partitions is no longer written; it was never read in that mode and doubled the
+  memory of Full RAM (matters on the 12 GB Oracle VM). Measurements are unchanged.
+- Exp 2: `FULL_S3_MAX_QUERIES` runs Full object storage on part of the stream, and
+  `EXP2_TIERS` picks the baselines, to fit the free request allowance.
+- `tiers_config.json` values can read environment variables (`${OCI_REGION}`), so the
+  oracle profile needs no editing. Endpoint uses Oracle's current domain
+  (`<namespace>.compat.objectstorage.<region>.oci.customer-oci.com`).
+- Oracle prices updated: SSD tier is block volume storage **plus** Balanced
+  performance units ($0.0255 + $0.017 = $0.0425/GB-month). Without the performance
+  units SSD and object storage had the same price, so the Exp 5 break-even was 0 and
+  nothing would ever go to object storage.
+
+### New: `oracle/` scripts (run on the VM)
+| Script | Does |
+|---|---|
+| `setup_vm.sh` | packages, venv, tmpfs RAM tier, `~/oci.env` template |
+| `mount_block_volume.sh <dev>` | formats (only if empty) and mounts the block volume at `/mnt/blockvol` |
+| `unpack_dataset.sh <tar>` / `original-100k` | verifies sha256 and unpacks into `workspaces/` |
+| `check_setup.sh <dataset>` | checks tiers, memory, disk, credentials; measures tier speeds; uploads partitions |
+| `estimate_run.py` | time and object-request estimate before a run (exact for static placements) |
+| `run_experiments.sh <dataset> smoke\|full` | runs Exp 1-5 into `runs/<dataset>_<mode>_<time>/` with logs, settings and machine info, then packs it as `.tar.gz` |
+
+### Tested
+In a Linux sandbox on a synthetic NQ-shaped dataset (20k passages, 64 partitions,
+fake embeddings): all prepare stages incl. resume after interruption and
+`--reuse-embeddings`; the recall evaluation matches brute-force IVF search exactly;
+all five experiments and the oracle scripts (`check_setup`, `estimate_run`,
+`run_experiments.sh smoke`) against a local S3 emulator; the request budget stops a
+run before it goes over. Not tested: the real embedding model download, and real OCI.

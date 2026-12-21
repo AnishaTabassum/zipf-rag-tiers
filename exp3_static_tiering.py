@@ -13,7 +13,6 @@ import pandas as pd
 
 import common as C
 
-os.makedirs("results", exist_ok=True)
 
 PROFILE_WINDOW = 500   # initial Pre-Drift queries used to profile placement
 RAM_FRAC = 0.20        # RAM budget = 20% of total index MB
@@ -30,7 +29,7 @@ print(f"2. Computing static placement from the first {PROFILE_WINDOW} queries "
 access_counts = np.bincount(ws["probes"][:PROFILE_WINDOW].ravel(), minlength=ws["num_clusters"])
 tier_map = C.build_tier_map_by_size(access_counts, ws["part_mb"], ram_budget_mb, ssd_budget_mb)
 
-print("3. Provisioning partitions across RAM (/mnt/ram), SSD (/mnt/ssd) and S3 (port 9000)...")
+print(f"3. Provisioning partitions across RAM ({C.RAM_DIR}), SSD ({C.SSD_DIR}) and object storage...")
 s3 = C.connect_s3(ws)
 store = C.TierStore(ws, tier_map, s3=s3)
 ram_mb, ssd_mb, s3_mb = store.tier_mb()
@@ -49,7 +48,7 @@ for step in range(len(stream)):
         print(f"   [Exp 3: Static Zipf-Tiering] Completed {step + 1}/{len(stream)} queries...")
 store.close()
 
-csv_path = "results/exp3_static_tiering.csv"
+csv_path = C.result_path("exp3_static_tiering.csv")
 df = pd.DataFrame(records)
 df.to_csv(csv_path, index=False)
 

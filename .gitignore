@@ -3,3 +3,14 @@ data/
 storage/
 *.zip
 __pycache__/
+# large datasets and per-run outputs (copied off the VM, not committed)
+datasets/
+workspaces/
+runs/
+*.tar
+*.tar.gz
+*.tar.sha256
+# credentials
+oci.env
+*.key
+*.pem

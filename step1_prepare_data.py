@@ -1,3 +1,5 @@
+# Original 100k pipeline (step1 -> step2 -> step3 -> pack_for_cloud.py -> GitHub release bundle).
+# For other dataset sizes use prepare_dataset.py, which does all of these steps (see docs/ORACLE_WALKTHROUGH.md).
 import os
 import ssl
 import json

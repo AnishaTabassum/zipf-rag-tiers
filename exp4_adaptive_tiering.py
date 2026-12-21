@@ -34,7 +34,6 @@ import pandas as pd
 
 import common as C
 
-os.makedirs("results", exist_ok=True)
 
 # Budgets (identical to Exp 3)
 PROFILE_WINDOW = 500
@@ -104,7 +103,7 @@ ewma_scores = ref_dist * (C.NPROBE / (1.0 - EWMA_DECAY))
 print(f"   Drift threshold: {threshold:.3f} "
       + (f"(auto: no-drift TVD q{int(CALIB_QUANTILE*100)} = {noise_q:.3f} x {CALIB_MARGIN})" if AUTO_THRESHOLD else "(fixed)"))
 
-print("3. Provisioning initial tiers across RAM (/mnt/ram), SSD (/mnt/ssd) and durable S3...")
+print(f"3. Provisioning initial tiers across RAM ({C.RAM_DIR}), SSD ({C.SSD_DIR}) and durable object storage...")
 s3 = C.connect_s3(ws)
 store = C.TierStore(ws, tier_map, s3=s3)
 cur_ram_mb, cur_ssd_mb, cur_s3_mb = store.tier_mb()
@@ -176,10 +175,10 @@ for step in range(len(stream)):
         print(f"   [Exp 4: Adaptive Drift-Aware] Completed {step + 1}/{len(stream)} queries...")
 
 store.close()
-csv_path = "results/exp4_adaptive_tiering.csv"
+csv_path = C.result_path("exp4_adaptive_tiering.csv")
 df = pd.DataFrame(records)
 df.to_csv(csv_path, index=False)
-pd.DataFrame(events).to_csv("results/exp4_rebalance_events.csv", index=False)
+pd.DataFrame(events).to_csv(C.result_path("exp4_rebalance_events.csv"), index=False)
 
 # ---------------------------------------------------------------------------
 # Summary
@@ -226,7 +225,7 @@ print(f"Rebalance events         : {[(e['step'], e['reason'].split(' (')[0]) for
 print(f"Total Migration          : {sum(e['moved'] for e in events)} partitions | "
       f"{sum(e['moved_mb'] for e in events):.2f} MB | {mig_gets} S3 GETs | {sum(e['ms'] for e in events):.1f} ms")
 print(f"Mean Recall@10           : {df['recall_10'].mean():.4f}")
-print(f"Saved CSV                : {csv_path} (+ results/exp4_rebalance_events.csv)")
+print(f"Saved CSV                : {csv_path} (+ exp4_rebalance_events.csv)")
 print("-----------------------------------------------------------------------------------------")
 print(f"Per-Window Mean Latency (500-query windows; drift at Q#{C.DRIFT_AT}):")
 for w, grp in df.groupby("window"):

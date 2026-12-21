@@ -23,8 +23,8 @@ References, once per repeat: Full SSD and Full RAM.
 Every (policy, budget) run and the references are repeated REPEATS times in a
 shuffled order, so slow and fast periods of a shared VM spread over all of
 them. Outputs:
-  results/exp5_runs.csv     one row per run
-  results/exp5_summary.csv  mean and std over repeats, per (policy, budget)
+  <RESULTS_DIR>/exp5_runs.csv     one row per run
+  <RESULTS_DIR>/exp5_summary.csv  mean and std over repeats, per (policy, budget)
 
 Options (environment variables):
   RAM_FRACS=0.05,0.10,0.20,0.40   RAM budgets as fractions of index size
@@ -42,7 +42,6 @@ import pandas as pd
 
 import common as C
 
-os.makedirs("results", exist_ok=True)
 
 RAM_FRACS = [float(x) for x in os.environ.get("RAM_FRACS", "0.05,0.10,0.20,0.40").split(",")]
 POLICIES = [p.strip() for p in os.environ.get("POLICIES", "adaptive,static,lru").split(",")]
@@ -248,7 +247,7 @@ for rep in range(REPEATS):
         else:
             row = RUNNERS[policy](ws, s3, frac, rep)
         rows.append(row)
-        pd.DataFrame(rows).to_csv("results/exp5_runs.csv", index=False)   # save as we go
+        pd.DataFrame(rows).to_csv(C.result_path("exp5_runs.csv"), index=False)   # save as we go
         print(f"   [{len(rows):3d}/{total}] rep {rep} {policy:9s} RAM {row['ram_frac']*100:5.1f}% | "
               f"${row['total_cost']:.3f}/mo | mean {row['mean_ms']:6.2f} ms | p99 {row['p99_ms']:6.2f} ms | "
               f"S3 hits {row['s3_hit_pct']:4.1f}% | {time.time() - t0:5.1f}s")
@@ -264,7 +263,7 @@ ref_ram = summary[summary["policy"] == "full_ram"].iloc[0]
 summary["faster_than_full_ssd"] = summary["mean_ms_mean"] < ref_ssd["mean_ms_mean"]
 summary["cheaper_than_full_ram"] = summary["total_cost_mean"] < ref_ram["total_cost_mean"]
 summary["meets_goal"] = summary["faster_than_full_ssd"] & summary["cheaper_than_full_ram"]
-summary.to_csv("results/exp5_summary.csv", index=False)
+summary.to_csv(C.result_path("exp5_summary.csv"), index=False)
 
 print(f"\n================ EXPERIMENT 5: COST-AWARE SWEEP ({REPEATS} repeats, {time.time() - t_start:.0f}s) ================")
 print(f"Cost model: {C.price_label()}, {C.QUERIES_PER_MONTH:,} queries/month. Mean +- std over repeats.")
@@ -279,4 +278,4 @@ ad = runs[runs["policy"] == "adaptive"]
 if len(ad):
     print(f"\nAdaptive drift detection: false triggers {int(ad['false_triggers'].sum())} over {len(ad)} runs; "
           f"detection delay {ad['detect_delay'].min():.0f}-{ad['detect_delay'].max():.0f} queries")
-print("Saved: results/exp5_runs.csv, results/exp5_summary.csv")
+print(f"Saved: {C.result_path('exp5_runs.csv')}, {C.result_path('exp5_summary.csv')}")
