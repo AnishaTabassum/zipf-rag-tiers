@@ -1,0 +1,55 @@
+/usr/lib/python3/dist-packages/OpenSSL/crypto.py:83: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  dsa.DSAPrivateKey, dsa.DSAPublicKey, rsa.RSAPrivateKey, rsa.RSAPublicKey
+Setup: profile=killercoda RAM=/mnt/ram/partitions SSD=/mnt/ssd/partitions object=http://127.0.0.1:9000 | RESIDENT_RAM=1 PARALLEL_FETCH=1 LEGACY_PRICES=0 (per-GB list prices of profile 'killercoda')
+1. Loading metadata, centroids, embeddings and workload stream...
+2. Computing initial placement (identical to Exp 3)...
+   Drift threshold: 0.262 (auto: no-drift TVD q99 = 0.218 x 1.2)
+3. Provisioning initial tiers across RAM (/mnt/ram), SSD (/mnt/ssd) and durable S3...
+   RAM 28.78 MB (budget 29.38) | SSD 44.00 MB (budget 44.07) | S3 74.13 MB
+
+4. Running Exp 4: Adaptive Drift-Aware Tiering on 3500 queries (Drift at Q#1750)...
+   [Exp 4: Adaptive Drift-Aware] Completed 700/3500 queries...
+   [Exp 4: Adaptive Drift-Aware] Completed 1400/3500 queries...
+   >>> [ADAPT @ Q#1799] Drift detected (TVD=0.289 >= 0.262) | Migrated 59 partitions (86.77 MB, 22 S3 GETs) in 204.4 ms
+   >>> [ADAPT @ Q#2099] Refine with 300-query reference | Migrated 39 partitions (58.05 MB, 11 S3 GETs) in 158.8 ms
+   [Exp 4: Adaptive Drift-Aware] Completed 2100/3500 queries...
+   [Exp 4: Adaptive Drift-Aware] Completed 2800/3500 queries...
+   [Exp 4: Adaptive Drift-Aware] Completed 3500/3500 queries...
+
+================ EXPERIMENT 4: ADAPTIVE DRIFT-AWARE TIERING (20/30/50 by MB) ================
+Cost model               : per-GB list prices of profile 'killercoda', 1,000,000 queries/month
+Avg Storage Footprint    : RAM 29.00 MB | SSD 43.86 MB | S3 74.06 MB
+Monthly Storage Cost     : $0.176/mo (RAM $0.171 + SSD $0.003 + S3 $0.002)
+S3 GET Cost (queries)    : $0.530/mo overall (Pre: $0.483 | Post: $0.578)
+S3 GET Cost (migrations) : $0.00377/mo if this drift repeated every 3500 queries
+Total Monthly Cost       : $0.710 / month
+Latency including migration stalls (latency_ms):
+  Mean / P50 Latency       : 19.78 / 17.50 ms
+  Pre / Post-Drift Mean    : 19.13 / 20.43 ms
+  P95 / P99 (All)          : 44.48 / 57.32 ms
+  P95 / P99 (Post-Drift)   : 42.88 / 54.74 ms
+Latency of the query alone (service_ms):
+  Mean / P50 Latency       : 19.68 / 17.50 ms
+  Pre / Post-Drift Mean    : 19.13 / 20.22 ms
+  P95 / P99 (All)          : 44.42 / 57.01 ms
+  P95 / P99 (Post-Drift)   : 42.67 / 53.94 ms
+Tier Hit % (Overall   ): RAM 45.3% | SSD 28.2% | S3 26.5%
+Tier Hit % (Pre-Drift ): RAM 49.1% | SSD 26.8% | S3 24.2%
+Tier Hit % (Post-Drift): RAM 41.5% | SSD 29.6% | S3 28.9%
+Drift threshold          : auto-calibrated; initial 0.262
+Pre-drift TVD (no drift) : mean 0.162 | max 0.198
+False triggers (pre-drift): 0
+Detection delay          : 49 queries after Q#1750
+Rebalance events         : [(1799, 'Drift detected'), (2099, 'Refine with 300-query reference')]
+Total Migration          : 98 partitions | 144.82 MB | 33 S3 GETs | 363.1 ms
+Mean Recall@10           : 0.7310
+Saved CSV                : results/exp4_adaptive_tiering.csv (+ results/exp4_rebalance_events.csv)
+-----------------------------------------------------------------------------------------
+Per-Window Mean Latency (500-query windows; drift at Q#1750):
+  Window 0 (Q   0-Q 499): 17.81 ms | RAM 50.6% | SSD 27.5% | S3 21.8%
+  Window 1 (Q 500-Q 999): 19.36 ms | RAM 47.8% | SSD 26.4% | S3 25.8%
+  Window 2 (Q1000-Q1499): 19.69 ms | RAM 49.2% | SSD 27.4% | S3 23.4%
+  Window 3 (Q1500-Q1999): 23.17 ms | RAM 39.2% | SSD 29.3% | S3 31.6%
+  Window 4 (Q2000-Q2499): 20.23 ms | RAM 43.8% | SSD 28.8% | S3 27.4%
+  Window 5 (Q2500-Q2999): 19.50 ms | RAM 42.1% | SSD 29.6% | S3 28.3%
+  Window 6 (Q3000-Q3499): 18.71 ms | RAM 44.2% | SSD 28.4% | S3 27.4%

@@ -1,4 +1,6 @@
 #!/bin/bash
+# Killercoda setup for the original 100k bundle. For Oracle Cloud use oracle/setup_vm.sh
+# (see docs/ORACLE_WALKTHROUGH.md).
 set -e
 
 BUNDLE_URL="https://github.com/AnishaTabassum/zipf-rag-tiers/releases/download/v1.0-data/rag_cloud_bundle.zip"

@@ -1,0 +1,7 @@
+# Experiments on the cloud VM (exp1-exp5, oracle/*.py).
+# All have prebuilt wheels for Linux aarch64 (Oracle Ampere A1) and x86_64.
+numpy>=1.26
+pandas>=2.1
+boto3>=1.34
+# pyarrow: needed to read the pandas pickles of the original 100k bundle
+pyarrow>=14
