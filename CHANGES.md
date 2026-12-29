@@ -234,6 +234,8 @@ Results from before and after these changes are not directly comparable.
 
 **Oracle profile**
 - RAM price is now E5 memory ($0.002/GB-hour = $1.46/GB-month); it was A1's.
+- SSD price is for a 120 VPU volume ($0.2295/GB-month; $0.0425 at 10 VPU). This also
+  raises the break-even, so a few more rarely read partitions go to object storage.
 - `check_setup.sh` warns when the SSD tier is not at least 1.5x as fast as object
   storage. `estimate_run.py` follows the per-repeat streams.
 - The SSD price covers the GB used by the index. Its speed comes from a much larger

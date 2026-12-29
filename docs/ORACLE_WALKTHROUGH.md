@@ -248,14 +248,16 @@ That is part of what the experiments measure; note it in the paper.
 
 > **Update after the first `nq-full` smoke run (29 Dec 2026).** At 150 GB the SSD
 > tier read ~70 MB/s and object storage ~150-230 MB/s, so object storage was the
-> *faster* tier. For the paper runs the block volume must be clearly faster:
-> **1,000 GB Balanced (up to 480 MB/s) on a VM with 4 OCPUs** (an E5.Flex VM is
-> limited to 120 MB/s per OCPU). Trial accounts are limited to 200 GB of block
-> storage in total, so 1,000 GB needs Pay As You Go. Both are billed (trial credit
-> first). A volume cannot be shrunk: delete it when the runs are done.
-> After enlarging it: `sudo resize2fs "$(findmnt -no SOURCE /mnt/blockvol)"`, then
-> rerun `oracle/check_setup.sh`, which now warns when the SSD tier is not at least
-> 1.5x as fast as object storage.
+> *faster* tier. Trial accounts are limited to 200 GB of block storage in total, so
+> the volume stays at 150 GB and its performance is raised to **Ultra High
+> Performance, 120 VPUs/GB** (270 MB/s on paper; the VM allows 120 MB/s per OCPU).
+> Oracle only supports that level on VMs with 16+ OCPUs and gives no figure for
+> smaller ones, so **the measured speed decides**: rerun `oracle/check_setup.sh`,
+> which warns when the SSD tier is not at least 1.5x as fast as object storage.
+> `ssd_per_gb_month` in `tiers_config.json` must match the VPU setting:
+> $0.0255 + VPUs x $0.0017 ($0.2295 at 120, $0.0425 at 10).
+> With Pay As You Go, 1,000 GB Balanced on 4 OCPUs (up to 480 MB/s) is the
+> alternative; a volume cannot be shrunk, and it is billed after the trial.
 
 ### D2. Attach it to the VM (Oracle console)
 
