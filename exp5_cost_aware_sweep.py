@@ -20,16 +20,25 @@ Policies, each run at every RAM budget:
                stays on SSD / object storage and is paid for.
 References, once per repeat: Full SSD and Full RAM.
 
+Scoring: the first PROFILE_WINDOW queries train the placement, so they are run
+but not scored; every mean, percentile, hit rate and cost below is over the
+queries after them (mean_all_ms keeps the mean over all queries). Repeat r uses
+the query stream of seed STREAM_SEED + r, the same one for every policy in that
+repeat, so the spread over repeats includes the workload, not only the machine.
+The adaptive cost includes the object-storage GETs of its migrations.
+
 Every (policy, budget) run and the references are repeated REPEATS times in a
 shuffled order, so slow and fast periods of a shared VM spread over all of
 them. Outputs:
   <RESULTS_DIR>/exp5_runs.csv     one row per run
+  <RESULTS_DIR>/exp5_queries/     one CSV per run with every query
   <RESULTS_DIR>/exp5_summary.csv  mean and std over repeats, per (policy, budget)
 
 Options (environment variables):
   RAM_FRACS=0.05,0.10,0.20,0.40   RAM budgets as fractions of index size
   POLICIES=adaptive,static,lru
   REPEATS=3
+  NEW_STREAM_PER_REPEAT=1          0 = the same stream in every repeat
   SWEEP_SEED=7                     order shuffling
 Plus the measurement switches and TIERS_PROFILE described in common.py.
 """
@@ -48,7 +57,11 @@ POLICIES = [p.strip() for p in os.environ.get("POLICIES", "adaptive,static,lru")
 REPEATS = int(os.environ.get("REPEATS", "3"))
 SWEEP_SEED = int(os.environ.get("SWEEP_SEED", "7"))
 
-PROFILE_WINDOW = 500
+NEW_STREAM_PER_REPEAT = C._env_flag("NEW_STREAM_PER_REPEAT", True)
+
+PROFILE_WINDOW = 500                 # trains the placement; not scored
+if C.DRIFT_AT <= PROFILE_WINDOW:
+    raise SystemExit(f"QUERIES_PER_PHASE must be above {PROFILE_WINDOW} (the unscored profile window)")
 EWMA_DECAY = 0.98
 WINDOW_SIZE = 100
 CHECK_INTERVAL = 50
@@ -100,16 +113,22 @@ class LRUStore(C.TierStore):
 # ---------------------------------------------------------------------------
 # One run
 # ---------------------------------------------------------------------------
-def summarize(df, policy, frac, repeat, ram_mb, ssd_mb, s3_mb, extra):
+def summarize(all_df, policy, frac, repeat, ram_mb, ssd_mb, s3_mb, extra):
+    name = f"rep{repeat}_{policy}" + ("" if policy.startswith("full_") else f"_ram{frac * 100:g}")
+    all_df.to_csv(os.path.join(QUERY_DIR, f"{name}.csv"), index=False)
+    df = all_df[all_df["step"] >= PROFILE_WINDOW]
     pre, post = df[df["step"] < C.DRIFT_AT], df[df["step"] >= C.DRIFT_AT]
     storage, parts = C.storage_cost(ram_mb, ssd_mb, s3_mb)
     gets = C.get_cost(df["s3_hits"].mean())
+    # migration GETs, scaled as if this stream (and its drift) repeated all month
+    mig = C.get_cost(extra.get("migration_gets", 0) / len(df))
     r, s, o = C.hit_pct(df)
     row = {
         "policy": policy, "ram_frac": frac, "repeat": repeat,
         "ram_mb": ram_mb, "ssd_mb": ssd_mb, "s3_mb": s3_mb,
-        "storage_cost": storage, "get_cost": gets, "total_cost": storage + gets,
-        "mean_ms": df["latency_ms"].mean(), "p50_ms": df["latency_ms"].median(),
+        "storage_cost": storage, "get_cost": gets, "migration_get_cost": mig,
+        "total_cost": storage + gets + mig,
+        "mean_all_ms": all_df["latency_ms"].mean(), "mean_ms": df["latency_ms"].mean(), "p50_ms": df["latency_ms"].median(),
         "p95_ms": np.percentile(df["latency_ms"], 95), "p99_ms": np.percentile(df["latency_ms"], 99),
         "pre_ms": pre["latency_ms"].mean(), "post_ms": post["latency_ms"].mean(),
         "post_p99_ms": np.percentile(post["latency_ms"], 99),
@@ -154,7 +173,7 @@ def run_lru(ws, s3, frac, repeat):
     store.close()
     df = pd.DataFrame(records)
     # RAM is paid for the cache it holds (mean over the run); base copies stay paid too
-    return summarize(df, "lru", frac, repeat, float(np.mean(cache_mb)), ssd_mb, s3_mb, {})
+    return summarize(df, "lru", frac, repeat, float(np.mean(cache_mb[PROFILE_WINDOW:])), ssd_mb, s3_mb, {})
 
 
 def run_adaptive(ws, s3, frac, repeat):
@@ -174,6 +193,7 @@ def run_adaptive(ws, s3, frac, repeat):
 
     for step in range(len(ws["stream"])):
         rec, top_c = C.run_query(ws, store, step)
+        rec["stall_ms"] = stall
         rec["latency_ms"] = rec["service_ms"] + stall
         stall = 0.0
         ewma *= EWMA_DECAY
@@ -200,14 +220,15 @@ def run_adaptive(ws, s3, frac, repeat):
         if mig is not None:
             n_rebal += 1
             moved_mb += mig["moved_mb"]
-            mig_gets += mig["s3_gets"]
+            if step >= PROFILE_WINDOW:
+                mig_gets += mig["s3_gets"]
             stall += mig["ms"]
         records.append(rec)
         mb_log.append(store.tier_mb())
 
     store.close()
     df = pd.DataFrame(records)
-    ram_mb, ssd_mb, s3_mb = np.mean(mb_log, axis=0)
+    ram_mb, ssd_mb, s3_mb = np.mean(mb_log[PROFILE_WINDOW:], axis=0)
     extra = {"rebalances": n_rebal, "moved_mb": moved_mb, "migration_gets": mig_gets,
              "false_triggers": false_trig,
              "detect_delay": (detect_step - C.DRIFT_AT) if detect_step is not None else np.nan}
@@ -222,6 +243,8 @@ RUNNERS = {"adaptive": run_adaptive, "static": run_static, "lru": run_lru}
 print("Setup:", C.describe_setup())
 print("1. Loading metadata, centroids, embeddings and workload stream...")
 ws = C.load_workspace()
+QUERY_DIR = C.result_path("exp5_queries")
+os.makedirs(QUERY_DIR, exist_ok=True)
 s3 = C.connect_s3(ws)
 be = C.break_even_reads_per_month(np.mean(list(ws["part_mb"].values())))
 share0 = C.probe_dist(ws["probes"][:PROFILE_WINDOW], ws["num_clusters"])
@@ -237,15 +260,18 @@ rows = []
 t_start = time.time()
 total = len(jobs) * REPEATS
 for rep in range(REPEATS):
+    seed = C.STREAM_SEED + (rep if NEW_STREAM_PER_REPEAT else 0)
+    ws_rep = C.use_stream(ws, seed)
+    np.save(os.path.join(QUERY_DIR, f"rep{rep}_stream_seed{seed}.npy"), ws_rep["stream"])
     order = [jobs[i] for i in rng.permutation(len(jobs))]
     for policy, frac in order:
         t0 = time.time()
         if policy == "full_ssd":
-            row = run_reference(ws, s3, "SSD", rep)
+            row = run_reference(ws_rep, s3, "SSD", rep)
         elif policy == "full_ram":
-            row = run_reference(ws, s3, "RAM", rep)
+            row = run_reference(ws_rep, s3, "RAM", rep)
         else:
-            row = RUNNERS[policy](ws, s3, frac, rep)
+            row = RUNNERS[policy](ws_rep, s3, frac, rep)
         rows.append(row)
         pd.DataFrame(rows).to_csv(C.result_path("exp5_runs.csv"), index=False)   # save as we go
         print(f"   [{len(rows):3d}/{total}] rep {rep} {policy:9s} RAM {row['ram_frac']*100:5.1f}% | "
@@ -267,6 +293,7 @@ summary.to_csv(C.result_path("exp5_summary.csv"), index=False)
 
 print(f"\n================ EXPERIMENT 5: COST-AWARE SWEEP ({REPEATS} repeats, {time.time() - t_start:.0f}s) ================")
 print(f"Cost model: {C.price_label()}, {C.QUERIES_PER_MONTH:,} queries/month. Mean +- std over repeats.")
+print(f"Scored: queries {PROFILE_WINDOW}-{len(ws['stream']) - 1} of each run (the first {PROFILE_WINDOW} train the placement).")
 print(f"Goal: mean latency < Full SSD ({ref_ssd['mean_ms_mean']:.2f} ms) and cost < Full RAM (${ref_ram['total_cost_mean']:.3f}/mo)\n")
 print(f"{'policy':10s} {'RAM':>6s} {'$/month':>8s} {'mean ms':>14s} {'p99 ms':>14s} {'post ms':>14s} {'S3 hit%':>8s}  goal")
 for _, r in summary.sort_values(["policy", "ram_frac"]).iterrows():
@@ -275,6 +302,13 @@ for _, r in summary.sort_values(["policy", "ram_frac"]).iterrows():
           f"{r['post_ms_mean']:7.2f}+-{r['post_ms_std']:5.2f} {r['s3_hit_pct_mean']:8.1f}  "
           f"{'YES' if r['meets_goal'] else '-'}")
 ad = runs[runs["policy"] == "adaptive"]
+for other in ("lru", "static"):
+    if len(ad) and other in POLICIES:
+        print(f"\nAdaptive minus {other}, mean ms, one value per repeat (same stream; negative = adaptive faster):")
+        for frac in RAM_FRACS:
+            a, b = (runs[(runs["policy"] == p) & (runs["ram_frac"] == frac)].set_index("repeat")["mean_ms"]
+                    for p in ("adaptive", other))
+            print(f"  RAM {frac * 100:5.1f}%: " + "  ".join(f"{d:+8.2f}" for d in (a - b)))
 if len(ad):
     print(f"\nAdaptive drift detection: false triggers {int(ad['false_triggers'].sum())} over {len(ad)} runs; "
           f"detection delay {ad['detect_delay'].min():.0f}-{ad['detect_delay'].max():.0f} queries")

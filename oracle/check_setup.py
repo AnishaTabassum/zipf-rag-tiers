@@ -183,6 +183,11 @@ if not problems:
         bench["s3_read_mb_s_parallel"] = C.NPROBE * mb / par
         ok(f"object storage GET of a {mb:.2f} MB partition: median {bench['s3_get_ms']:.0f} ms; "
            f"{C.NPROBE} in parallel: {bench['s3_read_mb_s_parallel']:.0f} MB/s")
+        ratio = bench["ssd_read_mb_s_parallel"] / bench["s3_read_mb_s_parallel"]
+        (ok if ratio >= 1.5 else warn)(
+            f"SSD tier reads {ratio:.1f}x as fast as object storage"
+            + ("" if ratio >= 1.5 else ": the tiers are not in the intended order (RAM > SSD > object). "
+               "Block volume speed grows with volume size and VM OCPUs; see docs/ORACLE_WALKTHROUGH.md D1"))
 
         existing = C.list_keys(s3)
         missing = [c for c in ws["part_path"] if C.s3_key(c) not in existing]

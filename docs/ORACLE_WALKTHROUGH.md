@@ -246,6 +246,17 @@ instances beyond the free amount are disabled and later deleted.
 with size (480 KB/s and 60 IOPS per GB), so 150 GB gives ~72 MB/s and 9,000 IOPS.
 That is part of what the experiments measure; note it in the paper.
 
+> **Update after the first `nq-full` smoke run (29 Dec 2026).** At 150 GB the SSD
+> tier read ~70 MB/s and object storage ~150-230 MB/s, so object storage was the
+> *faster* tier. For the paper runs the block volume must be clearly faster:
+> **1,000 GB Balanced (up to 480 MB/s) on a VM with 4 OCPUs** (an E5.Flex VM is
+> limited to 120 MB/s per OCPU). Trial accounts are limited to 200 GB of block
+> storage in total, so 1,000 GB needs Pay As You Go. Both are billed (trial credit
+> first). A volume cannot be shrunk: delete it when the runs are done.
+> After enlarging it: `sudo resize2fs "$(findmnt -no SOURCE /mnt/blockvol)"`, then
+> rerun `oracle/check_setup.sh`, which now warns when the SSD tier is not at least
+> 1.5x as fast as object storage.
+
 ### D2. Attach it to the VM (Oracle console)
 
 Instance page → **Attached block volumes** (under Resources or a "Storage" tab) → **Attach block volume**
@@ -502,6 +513,7 @@ What is inside each run folder:
 | `tiers_config.json` | prices and tier locations used |
 | `exp1_full_ram.csv` … `exp4_adaptive_tiering.csv` | one row per query: latency, tier hits, recall |
 | `exp4_rebalance_events.csv` | Exp 4 migrations |
+| `exp5_queries/` | Exp 5: one CSV per run with every query, and the query stream of each repeat |
 | `exp5_runs.csv`, `exp5_summary.csv` | Exp 5: one row per run; mean ± std per policy and RAM budget, with `meets_goal` |
 | `expN_log.txt` | full console output (the summary tables are at the end) |
 | `status.txt` | exit code of each experiment |

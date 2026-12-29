@@ -203,3 +203,38 @@ fake embeddings): all prepare stages incl. resume after interruption and
 all five experiments and the oracle scripts (`check_setup`, `estimate_run`,
 `run_experiments.sh smoke`) against a local S3 emulator; the request budget stops a
 run before it goes over. Not tested: the real embedding model download, and real OCI.
+
+## Fixes after the first Oracle smoke run (29 Dec 2026)
+
+Results from before and after these changes are not directly comparable.
+
+**All experiments (`common.py`)**
+- **Copies are finished before timing starts** (`SYNC_WRITES=1`, default). Copying
+  the index into the SSD tier left data in the page cache that was still being
+  written while the first queries ran: the first 18 Full SSD queries averaged
+  1,793 ms against ~957 ms later, which inflated p99.
+- **Migration time includes writing to the disk.** Before, a migration ended when
+  the files were in the page cache (the smoke run "moved" 217 MB/s on a 70 MB/s
+  disk), and later queries paid for it. Stalls are now longer and honest.
+- **Connection pool = nprobe.** It was 16 while nprobe is 32, so half of the
+  object-storage connections were reopened for every query.
+- `STREAM_SEED` (default 42) selects the query stream.
+
+**Experiment 5**
+- **The first 500 queries are no longer scored.** They train the placement, so
+  scoring them favoured `static` and `adaptive`. `mean_all_ms` keeps the old mean.
+  Exp 1-4 still report all queries; their CSVs have every query, so the same cut
+  can be made there.
+- **A new query stream per repeat** (seeds 42, 43, 44; `NEW_STREAM_PER_REPEAT=0`
+  for the old behaviour). Repeats used one stream, so their spread showed only
+  machine noise. All policies of a repeat share its stream, and the log prints the
+  paired difference adaptive - LRU and adaptive - static per repeat.
+- **Migration GETs are in the adaptive cost** (`migration_get_cost`), as in Exp 4.
+- **Every query is saved** in `exp5_queries/`.
+
+**Oracle profile**
+- RAM price is now E5 memory ($0.002/GB-hour = $1.46/GB-month); it was A1's.
+- `check_setup.sh` warns when the SSD tier is not at least 1.5x as fast as object
+  storage. `estimate_run.py` follows the per-repeat streams.
+- The SSD price covers the GB used by the index. Its speed comes from a much larger
+  provisioned volume; say so in the paper.

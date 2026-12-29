@@ -48,6 +48,11 @@ Dataset and output (environment variables):
                               RAM_DIR (tmpfs). Default: only when RESIDENT_RAM=0,
                               the one case where it is read. Saves memory on
                               small VMs; measurements are the same.
+  STREAM_SEED=42              seed of the query stream (Exp 5 adds the repeat number)
+  SYNC_WRITES=1               flush SSD-tier files to the disk before queries are
+                              timed, and inside the timed part of a migration.
+                              Without it the first queries compete with the
+                              write-back of the copy, or read from page cache.
   ALLOW_OVER_BUDGET=0         profiles with monthly_request_budget (oracle) stop
                               before going over the free object-storage request
                               allowance; 1 lets them continue.
@@ -78,7 +83,7 @@ def _env_flag(name, default):
 # ---------------------------------------------------------------------------
 TOP_K = 10
 ZIPF_ALPHA = 1.2
-STREAM_SEED = 42
+STREAM_SEED = int(os.environ.get("STREAM_SEED", "42"))
 
 # Dataset: the workspace folder, and its manifest.json if prepare_dataset.py built it
 WORKSPACE = os.environ.get("WORKSPACE", "cloud_workspace")
@@ -140,6 +145,7 @@ S3_PREFIX = os.environ.get("S3_PREFIX", f"{MANIFEST['name']}/" if MANIFEST else 
 RESIDENT_RAM = _env_flag("RESIDENT_RAM", True)
 PARALLEL_FETCH = _env_flag("PARALLEL_FETCH", True)
 LEGACY_PRICES = _env_flag("LEGACY_PRICES", False)
+SYNC_WRITES = _env_flag("SYNC_WRITES", True)
 RAM_FILE_COPY = _env_flag("RAM_FILE_COPY", not RESIDENT_RAM)
 if not RESIDENT_RAM:
     RAM_FILE_COPY = True                 # the RAM tier is read from these files
@@ -185,7 +191,7 @@ def describe_setup():
             f"stream=2x{QUERIES_PER_PHASE} results={RESULTS_DIR} | "
             f"profile={PROFILE_NAME} RAM={RAM_DIR} SSD={SSD_DIR} object={S3_ENDPOINT}/{S3_BUCKET}/{S3_PREFIX} | "
             f"RESIDENT_RAM={int(RESIDENT_RAM)} PARALLEL_FETCH={int(PARALLEL_FETCH)} "
-            f"RAM_FILE_COPY={int(RAM_FILE_COPY)} LEGACY_PRICES={int(LEGACY_PRICES)} ({price_label()})")
+            f"RAM_FILE_COPY={int(RAM_FILE_COPY)} SYNC_WRITES={int(SYNC_WRITES)} LEGACY_PRICES={int(LEGACY_PRICES)} ({price_label()})")
 
 
 # ---------------------------------------------------------------------------
@@ -228,16 +234,16 @@ def _qrels_map(raw_qrels):
     return qrels
 
 
-def stream_path(num_clusters):
+def stream_path(num_clusters, seed=STREAM_SEED):
     """Where the query stream of this dataset and stream length is cached."""
-    if MANIFEST is None and QUERIES_PER_PHASE == 1750 and num_clusters == 100:
+    if MANIFEST is None and QUERIES_PER_PHASE == 1750 and num_clusters == 100 and seed == 42:
         return os.path.join("results", "workload_stream.npy")      # original, committed stream
     version = "v1" if MANIFEST is None else "v2"
     return os.path.join(WORKSPACE, "streams",
-                        f"stream_{version}_q{QUERIES_PER_PHASE}_a{ZIPF_ALPHA}_s{STREAM_SEED}.npy")
+                        f"stream_{version}_q{QUERIES_PER_PHASE}_a{ZIPF_ALPHA}_s{seed}.npy")
 
 
-def make_stream(query_embs, centroids, path=None):
+def make_stream(query_embs, centroids, path=None, seed=STREAM_SEED):
     """Deterministic Zipf stream with one abrupt drift at the midpoint.
 
     v1 (original 100k bundle, identical to the committed stream): Zipf over
@@ -250,10 +256,10 @@ def make_stream(query_embs, centroids, path=None):
     In both, the drift rotates the popularity ranking by half its length.
     """
     num_clusters = len(centroids)
-    path = path or stream_path(num_clusters)
+    path = path or stream_path(num_clusters, seed)
     if os.path.exists(path):
         return np.load(path)
-    rng = np.random.default_rng(STREAM_SEED)
+    rng = np.random.default_rng(seed)
     primary_cluster = np.argmax(query_embs @ centroids.T, axis=1)
     cluster_to_q = {c: np.where(primary_cluster == c)[0] for c in range(num_clusters)}
     if MANIFEST is None:
@@ -275,6 +281,15 @@ def make_stream(query_embs, centroids, path=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     np.save(path, np.array(stream, dtype=np.int32))
     return np.load(path)
+
+
+def use_stream(ws, seed):
+    """Copy of ws with the query stream of another seed (same index and queries)."""
+    if seed == STREAM_SEED:
+        return ws
+    stream = make_stream(ws["query_embs"], ws["centroids"], seed=seed)
+    probes = np.argsort(-(ws["query_embs"][stream] @ ws["centroids"].T), axis=1)[:, :NPROBE]
+    return {**ws, "stream": stream, "probes": probes}
 
 
 def load_workspace():
@@ -477,7 +492,8 @@ def connect_s3(ws, upload_all=True):
             f"endpoint={S3_ENDPOINT} region={_S3_CFG['region']} bucket={S3_BUCKET}. "
             f"For oracle, `source ~/oci.env` first (see oracle/oci.env.example).")
 
-    cfg = {"max_pool_connections": 16, "s3": {"addressing_style": _S3_CFG.get("addressing_style", "path")}}
+    # one connection per concurrent GET, or the extra ones are reopened every time
+    cfg = {"max_pool_connections": max(16, NPROBE), "s3": {"addressing_style": _S3_CFG.get("addressing_style", "path")}}
     # boto3 >= 1.36 adds CRC checksum headers to every upload by default; some
     # S3-compatible stores (OCI's S3 Compatibility API among them) reject them.
     # Only send / check checksums when the operation requires it.
@@ -558,6 +574,8 @@ class TierStore:
                     self.ram_cache[cid] = parse_npz(self.ws["part_path"][cid])
             elif tier == "SSD":
                 shutil.copy2(self.ws["part_path"][cid], os.path.join(SSD_DIR, self._fname(cid)))
+        if SYNC_WRITES:
+            os.sync()       # finish the copy before any query is timed
 
     def tier_mb(self):
         mb = {"RAM": 0.0, "SSD": 0.0, "S3": 0.0}
@@ -611,6 +629,7 @@ class TierStore:
         """
         t0 = time.perf_counter()
         moved, moved_mb, gets = 0, 0.0, 0
+        written = []
         for cid in sorted(self.tier_map):
             old_t, new_t = self.tier_map[cid], new_map[cid]
             if old_t == new_t:
@@ -639,6 +658,8 @@ class TierStore:
                             f.write(src.getbuffer())
                     else:
                         shutil.copy2(src, dst)
+                    if new_t == "SSD":
+                        written.append(dst)
                 if new_t == "RAM" and RESIDENT_RAM:
                     if isinstance(src, io.BytesIO):
                         src.seek(0)
@@ -655,6 +676,13 @@ class TierStore:
             moved += 1
             moved_mb += self.ws["part_mb"][cid]
 
+        if SYNC_WRITES:     # the move is done when the data is on the disk
+            for p in written:
+                fd = os.open(p, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
         self.tier_map = dict(new_map)
         return {"moved": moved, "moved_mb": moved_mb, "s3_gets": gets,
                 "ms": (time.perf_counter() - t0) * 1000.0}

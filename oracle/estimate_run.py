@@ -48,7 +48,7 @@ parse_bw = B["parse_mb_s"]
 write_bw = B.get("ssd_write_mb_s", ssd_bw)
 
 
-def run_cost(tmap, n_queries=None):
+def run_cost(tmap, n_queries=None, probes=probes):
     """(seconds, object GETs) for one pass over the stream with a fixed placement."""
     n = n_queries or Q
     tier = np.array([{"RAM": 0, "SSD": 1, "S3": 2}[tmap[c]] for c in range(K)])
@@ -83,20 +83,23 @@ if "4" in EXPS:
     g += 2 * sum(1 for v in exp3_map.values() if v == "S3")      # promotions from object storage, 2 rebalances
     rows.append(("Exp 4 Adaptive 20/30/50 (<=)", s, g))
 if "5" in EXPS:
-    share = C.probe_dist(probes[:500], K)
+    new_stream = C._env_flag("NEW_STREAM_PER_REPEAT", True)
     s5, g5 = 0.0, 0
-    for _ in range(REPEATS):
+    for rep in range(REPEATS):      # each repeat has its own stream, as in Exp 5
+        rp = C.use_stream(ws, C.STREAM_SEED + (rep if new_stream else 0))["probes"]
+        share = C.probe_dist(rp[:500], K)
         for t in ("SSD", "RAM"):
-            s, g = run_cost(allmap[t])
+            s, g = run_cost(allmap[t], probes=rp)
             s5, g5 = s5 + s, g5 + g
         for frac in RAM_FRACS:
             static = C.cost_aware_placement(share, ws["part_mb"], frac * total_mb)
             base = C.cost_aware_placement(share, ws["part_mb"], 0.0)
             for pol in POLICIES:
-                s, g = run_cost(base if pol == "lru" else static)
+                s, g = run_cost(base if pol == "lru" else static, probes=rp)
                 if pol == "adaptive":
                     g += 2 * sum(1 for v in static.values() if v == "S3")
                 s5, g5 = s5 + s, g5 + g
+    share = C.probe_dist(probes[:500], K)
     n_obj = sum(1 for v in C.cost_aware_placement(share, ws["part_mb"], 0.0).values() if v == "S3")
     rows.append((f"Exp 5 sweep: {REPEATS} x ({len(POLICIES)} policies x {len(RAM_FRACS)} budgets + 2) (<=)", s5, g5))
 

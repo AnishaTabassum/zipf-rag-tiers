@@ -13,6 +13,7 @@
 #   manifest.json     dataset description (if any), tiers_config.json, bench.json
 #   estimate.txt      expected time / object-storage requests
 #   expN_log.txt      full console output of each experiment
+#   exp5_queries/     every query of every Exp 5 run
 #   *.csv             per-query and summary results
 #   status.txt        exit code of each experiment
 #
@@ -56,7 +57,7 @@ echo "Run folder: $RESULTS_DIR"
   echo "uncommitted changes:"; git status --short 2>/dev/null | sed 's/^/  /'
   echo; echo "settings:"
   for v in DATASET WORKSPACE TIERS_PROFILE S3_PREFIX OCI_REGION OCI_BUCKET QUERIES_PER_PHASE REPEATS RAM_FRACS POLICIES \
-           FULL_S3_MAX_QUERIES EXPS NPROBE RESIDENT_RAM PARALLEL_FETCH RAM_FILE_COPY LEGACY_PRICES ALLOW_OVER_BUDGET; do
+           FULL_S3_MAX_QUERIES EXPS NPROBE RESIDENT_RAM PARALLEL_FETCH RAM_FILE_COPY SYNC_WRITES STREAM_SEED NEW_STREAM_PER_REPEAT LEGACY_PRICES ALLOW_OVER_BUDGET; do
       echo "  $v=${!v:-}"
   done
   echo; echo "machine:"; uname -a; nproc; lscpu | grep -E 'Model name|Architecture|^CPU\(s\)' ; free -h
