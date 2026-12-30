@@ -12,7 +12,8 @@ Policies, each run at every RAM budget:
   * adaptive - placement from the first PROFILE_WINDOW queries, then an online
                loop: EWMA read rates + calibrated TVD drift detection; on drift,
                re-place with EWMA rates, then refine with a fresh REF_WINDOW
-               reference (same controller as Exp 4).
+               reference (same controller as Exp 4). The first of these two
+               moves sends nothing to object storage (HOLD_DEMOTIONS below).
   * static   - same placement from the profile window, never updated.
   * lru      - base placement (SSD / object) by break-even from the profile;
                RAM is an LRU cache of the same MB budget that admits every
@@ -44,6 +45,11 @@ Options (environment variables):
   REPEATS=3
   NEW_STREAM_PER_REPEAT=1          0 = the same stream in every repeat
   SWEEP_SEED=7                     order shuffling
+  HOLD_DEMOTIONS=1                 adaptive: the move made on detecting drift keeps
+                                   partitions on SSD instead of sending them to object
+                                   storage; the refine move, with REF_WINDOW queries
+                                   of counts, decides that. 0 = demote in both moves
+                                   (all runs before 31 Dec 2026)
 Plus the measurement switches and TIERS_PROFILE described in common.py.
 """
 import os
@@ -62,6 +68,7 @@ REPEATS = int(os.environ.get("REPEATS", "3"))
 SWEEP_SEED = int(os.environ.get("SWEEP_SEED", "7"))
 
 NEW_STREAM_PER_REPEAT = C._env_flag("NEW_STREAM_PER_REPEAT", True)
+HOLD_DEMOTIONS = C._env_flag("HOLD_DEMOTIONS", True)
 
 PROFILE_WINDOW = 500                 # trains the placement; not scored
 if C.DRIFT_AT <= PROFILE_WINDOW:
@@ -182,6 +189,16 @@ def run_lru(ws, s3, frac, repeat):
     return summarize(df, "lru", frac, repeat, float(np.mean(cache_mb[PROFILE_WINDOW:])), ssd_mb, s3_mb, {})
 
 
+def hold_demotions(new_map, old_map):
+    """new_map, but partitions not yet on object storage go to / stay on SSD instead.
+
+    On detecting drift the EWMA rates rest on few queries, so many useful
+    partitions look unread. Demoting them then means fetching most of them back
+    (one GET and one SSD write each) at the refine move.
+    """
+    return {cid: "SSD" if tier == "S3" and old_map[cid] != "S3" else tier for cid, tier in new_map.items()}
+
+
 def run_adaptive(ws, s3, frac, repeat):
     K = ws["num_clusters"]
     rng = np.random.default_rng(repeat)
@@ -218,7 +235,10 @@ def run_adaptive(ws, s3, frac, repeat):
             cur = C.probe_dist(list(window), K)
             if 0.5 * np.abs(cur - ref_dist).sum() >= threshold:
                 triggers.append(step)
-                mig = store.migrate(C.cost_aware_placement(ewma / ewma.sum(), ws["part_mb"], ram_budget))
+                new_map = C.cost_aware_placement(ewma / ewma.sum(), ws["part_mb"], ram_budget)
+                if HOLD_DEMOTIONS:
+                    new_map = hold_demotions(new_map, store.tier_map)
+                mig = store.migrate(new_map)
                 rebuild_start = step + 1
         if mig is not None:
             n_rebal += 1
@@ -246,7 +266,7 @@ RUNNERS = {"adaptive": run_adaptive, "static": run_static, "lru": run_lru}
 # ---------------------------------------------------------------------------
 # Sweep
 # ---------------------------------------------------------------------------
-print("Setup:", C.describe_setup())
+print("Setup:", C.describe_setup(), f"HOLD_DEMOTIONS={int(HOLD_DEMOTIONS)}")
 print("1. Loading metadata, centroids, embeddings and workload stream...")
 ws = C.load_workspace()
 QUERY_DIR = C.result_path("exp5_queries")

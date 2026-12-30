@@ -478,6 +478,7 @@ Other settings (put them before `bash`, as above):
 | `REPEATS` | `3` | Exp 5 repeats |
 | `RAM_FRACS` | `0.05,0.10,0.20,0.40` | Exp 5 RAM budgets (fraction of index size) |
 | `POLICIES` | `adaptive,static,lru` | Exp 5 policies |
+| `HOLD_DEMOTIONS` | `1` | Exp 5 adaptive: nothing goes to object storage until the second move after a shift; `0` = old behaviour |
 | `FULL_S3_MAX_QUERIES` | `1000` | Exp 2B (Full object storage) query count; `0` = whole stream |
 | `NPROBE` | from `manifest.json` | override nprobe |
 | `ALLOW_OVER_BUDGET` | `0` | `1` = allow more than 50,000 object requests this month |

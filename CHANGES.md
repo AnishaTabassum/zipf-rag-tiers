@@ -267,3 +267,30 @@ SHIFTS=rotate,swap,gradual ALLOW_OVER_BUDGET=1 EXPS=5 bash oracle/run_experiment
   counts further triggers after a shift was already detected. Per-query files have a
   `phase_no` column. Exp 4 prints the delay of every shift.
 - Three shifts double the stream (7,000 queries per run), so a run takes about twice as long.
+
+## Hold back moves to object storage (31 Dec 2026)
+
+Experiment 5, adaptive policy only. After each shift adaptive moves data twice: once when
+it detects the shift, and again 300 queries later with better counts. The first move
+rests on few queries, so many useful partitions looked unread and were sent to object
+storage; in the Oracle run `nq-full_full_20261230-142548` 73% of the partitions fetched
+back at the second move had been sent there by the first one. Each needs a GET and an SSD
+write while a query waits.
+
+- **`HOLD_DEMOTIONS=1` (new default):** the first move sends nothing to object storage;
+  partitions that would have gone there go to, or stay on, the SSD. The second move decides.
+- **`HOLD_DEMOTIONS=0`:** the old behaviour, needed to reproduce earlier runs. Replaying
+  the run above with it gives the same tier hits for every query and the same cost.
+- Detection, LRU, static, the references and Exp 1-4 are unchanged. Exp 4 has a fixed SSD
+  budget, so it cannot hold partitions back in the same way.
+- `run_info.txt` and the first line of `exp5_log.txt` record the setting.
+
+Simulated on `nq-full` with three shifts, mean of 12 query streams (modelled latency,
+not measured):
+
+| RAM | Mean ms, old / new / LRU | Waiting per run, old / new | $ per month, old / new / LRU |
+|---|---|---|---|
+| 5% | 188 / 184 / 210 | 81 / 39 s | 1.63 / 1.47 / 1.64 |
+| 10% | 153 / 150 / 174 | 86 / 44 s | 1.87 / 1.70 / 1.85 |
+| 20% | 114 / 111 / 125 | 92 / 53 s | 2.34 / 2.18 / 2.31 |
+| 40% | 70 / 68 / 69 | 92 / 62 s | 3.29 / 3.12 / 3.30 |
