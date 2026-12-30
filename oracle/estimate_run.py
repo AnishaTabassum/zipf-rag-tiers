@@ -1,7 +1,7 @@
 """Estimate run time and object-storage requests before starting experiments.
 
 Uses the same settings the experiments will see (environment variables
-EXPS, QUERIES_PER_PHASE, REPEATS, RAM_FRACS, POLICIES, FULL_S3_MAX_QUERIES)
+EXPS, QUERIES_PER_PHASE, SHIFTS, REPEATS, RAM_FRACS, POLICIES, FULL_S3_MAX_QUERIES)
 and the speeds oracle/check_setup.py measured (<workspace>/bench.json).
 
 Placements of Exp 3 and of Exp 5's static policy are computed exactly, so
@@ -80,7 +80,7 @@ if "3" in EXPS:
     rows.append(("Exp 3 Static 20/30/50", *run_cost(exp3_map)))
 if "4" in EXPS:
     s, g = run_cost(exp3_map)
-    g += 2 * sum(1 for v in exp3_map.values() if v == "S3")      # promotions from object storage, 2 rebalances
+    g += 2 * len(C.SHIFTS) * sum(1 for v in exp3_map.values() if v == "S3")   # promotions, 2 rebalances per shift
     rows.append(("Exp 4 Adaptive 20/30/50 (<=)", s, g))
 if "5" in EXPS:
     new_stream = C._env_flag("NEW_STREAM_PER_REPEAT", True)
@@ -97,14 +97,14 @@ if "5" in EXPS:
             for pol in POLICIES:
                 s, g = run_cost(base if pol == "lru" else static, probes=rp)
                 if pol == "adaptive":
-                    g += 2 * sum(1 for v in static.values() if v == "S3")
+                    g += 2 * len(C.SHIFTS) * sum(1 for v in static.values() if v == "S3")
                 s5, g5 = s5 + s, g5 + g
     share = C.probe_dist(probes[:500], K)
     n_obj = sum(1 for v in C.cost_aware_placement(share, ws["part_mb"], 0.0).values() if v == "S3")
     rows.append((f"Exp 5 sweep: {REPEATS} x ({len(POLICIES)} policies x {len(RAM_FRACS)} budgets + 2) (<=)", s5, g5))
 
 print(f"Estimate for {C.DATASET_NAME}: {K} partitions, {total_mb:.0f} MB, nprobe {C.NPROBE}, "
-      f"{Q} queries per pass; SSD {ssd_bw:.0f} MB/s, object GET {s3_ms:.0f} ms")
+      f"{Q} queries per pass ({C.shift_label()}); SSD {ssd_bw:.0f} MB/s, object GET {s3_ms:.0f} ms")
 if "5" in EXPS:
     print(f"Exp 5 cost rule puts {n_obj} of {K} partitions on object storage "
           f"(break-even {C.break_even_reads_per_month(mb.mean()):,.0f} reads/month for a mean-size partition)")

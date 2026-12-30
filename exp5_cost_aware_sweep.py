@@ -27,6 +27,10 @@ the query stream of seed STREAM_SEED + r, the same one for every policy in that
 repeat, so the spread over repeats includes the workload, not only the machine.
 The adaptive cost includes the object-storage GETs of its migrations.
 
+With several popularity shifts (SHIFTS in common.py), "post" means everything
+after the first shift, phase<i>_ms is the mean latency of each phase, and
+detect_delays lists the delay per shift ("-" = missed).
+
 Every (policy, budget) run and the references are repeated REPEATS times in a
 shuffled order, so slow and fast periods of a shared VM spread over all of
 them. Outputs:
@@ -135,6 +139,8 @@ def summarize(all_df, policy, frac, repeat, ram_mb, ssd_mb, s3_mb, extra):
         "ram_hit_pct": r, "ssd_hit_pct": s, "s3_hit_pct": o,
         "recall_10": df["recall_10"].mean(),
     }
+    if len(C.SHIFTS) > 1:
+        row.update({f"phase{i}_ms": ms for i, ms in df.groupby("phase_no")["latency_ms"].mean().items()})
     row.update(extra)
     return row
 
@@ -189,7 +195,7 @@ def run_adaptive(ws, s3, frac, repeat):
     records, mb_log = [], []
     window = deque(maxlen=WINDOW_SIZE)
     rebuild_start, stall = None, 0.0
-    n_rebal, moved_mb, mig_gets, false_trig, detect_step = 0, 0.0, 0, 0, None
+    n_rebal, moved_mb, mig_gets, triggers = 0, 0.0, 0, []
 
     for step in range(len(ws["stream"])):
         rec, top_c = C.run_query(ws, store, step)
@@ -211,10 +217,7 @@ def run_adaptive(ws, s3, frac, repeat):
         elif len(window) == WINDOW_SIZE and (step + 1) % CHECK_INTERVAL == 0:
             cur = C.probe_dist(list(window), K)
             if 0.5 * np.abs(cur - ref_dist).sum() >= threshold:
-                if step < C.DRIFT_AT:
-                    false_trig += 1
-                elif detect_step is None:
-                    detect_step = step
+                triggers.append(step)
                 mig = store.migrate(C.cost_aware_placement(ewma / ewma.sum(), ws["part_mb"], ram_budget))
                 rebuild_start = step + 1
         if mig is not None:
@@ -229,9 +232,12 @@ def run_adaptive(ws, s3, frac, repeat):
     store.close()
     df = pd.DataFrame(records)
     ram_mb, ssd_mb, s3_mb = np.mean(mb_log[PROFILE_WINDOW:], axis=0)
+    found = C.shift_detection(triggers)
+    first = found["delays"][0]
     extra = {"rebalances": n_rebal, "moved_mb": moved_mb, "migration_gets": mig_gets,
-             "false_triggers": false_trig,
-             "detect_delay": (detect_step - C.DRIFT_AT) if detect_step is not None else np.nan}
+             "false_triggers": found["false"], "extra_triggers": found["extra"],
+             "detect_delay": first if first is not None else np.nan,
+             "detect_delays": ";".join("-" if d is None else str(d) for d in found["delays"])}
     return summarize(df, "adaptive", frac, repeat, ram_mb, ssd_mb, s3_mb, extra)
 
 
@@ -280,6 +286,8 @@ for rep in range(REPEATS):
 
 runs = pd.DataFrame(rows)
 metrics = ["total_cost", "mean_ms", "p95_ms", "p99_ms", "pre_ms", "post_ms", "ram_mb", "s3_hit_pct", "recall_10"]
+phase_cols = [f"phase{i}_ms" for i in range(len(C.SHIFTS) + 1)] if len(C.SHIFTS) > 1 else []
+metrics += phase_cols
 summary = runs.groupby(["policy", "ram_frac"])[metrics].agg(["mean", "std"])
 summary.columns = [f"{m}_{s}" for m, s in summary.columns]
 summary = summary.reset_index()
@@ -294,6 +302,7 @@ summary.to_csv(C.result_path("exp5_summary.csv"), index=False)
 print(f"\n================ EXPERIMENT 5: COST-AWARE SWEEP ({REPEATS} repeats, {time.time() - t_start:.0f}s) ================")
 print(f"Cost model: {C.price_label()}, {C.QUERIES_PER_MONTH:,} queries/month. Mean +- std over repeats.")
 print(f"Scored: queries {PROFILE_WINDOW}-{len(ws['stream']) - 1} of each run (the first {PROFILE_WINDOW} train the placement).")
+print(f"Popularity shifts: {C.shift_label()}")
 print(f"Goal: mean latency < Full SSD ({ref_ssd['mean_ms_mean']:.2f} ms) and cost < Full RAM (${ref_ram['total_cost_mean']:.3f}/mo)\n")
 print(f"{'policy':10s} {'RAM':>6s} {'$/month':>8s} {'mean ms':>14s} {'p99 ms':>14s} {'post ms':>14s} {'S3 hit%':>8s}  goal")
 for _, r in summary.sort_values(["policy", "ram_frac"]).iterrows():
@@ -301,6 +310,12 @@ for _, r in summary.sort_values(["policy", "ram_frac"]).iterrows():
           f"{r['mean_ms_mean']:7.2f}+-{r['mean_ms_std']:5.2f} {r['p99_ms_mean']:7.2f}+-{r['p99_ms_std']:5.2f} "
           f"{r['post_ms_mean']:7.2f}+-{r['post_ms_std']:5.2f} {r['s3_hit_pct_mean']:8.1f}  "
           f"{'YES' if r['meets_goal'] else '-'}")
+if phase_cols:
+    names = ["start"] + C.SHIFTS
+    print("\nMean ms in each phase (one phase per popularity shift):")
+    print(f"{'policy':10s} {'RAM':>6s} " + " ".join(f"{n:>9s}" for n in names))
+    for _, r in summary.sort_values(["policy", "ram_frac"]).iterrows():
+        print(f"{r['policy']:10s} {r['ram_frac']*100:5.1f}% " + " ".join(f"{r[c + '_mean']:9.2f}" for c in phase_cols))
 ad = runs[runs["policy"] == "adaptive"]
 for other in ("lru", "static"):
     if len(ad) and other in POLICIES:
@@ -310,6 +325,11 @@ for other in ("lru", "static"):
                     for p in ("adaptive", other))
             print(f"  RAM {frac * 100:5.1f}%: " + "  ".join(f"{d:+8.2f}" for d in (a - b)))
 if len(ad):
-    print(f"\nAdaptive drift detection: false triggers {int(ad['false_triggers'].sum())} over {len(ad)} runs; "
-          f"detection delay {ad['detect_delay'].min():.0f}-{ad['detect_delay'].max():.0f} queries")
+    print(f"\nAdaptive drift detection: false triggers {int(ad['false_triggers'].sum())} over {len(ad)} runs, "
+          f"extra triggers {int(ad['extra_triggers'].sum())}")
+    delays = ad["detect_delays"].str.split(";", expand=True)
+    for i, (kind, at) in enumerate(zip(C.SHIFTS, C.SHIFT_STEPS)):
+        d = pd.to_numeric(delays[i], errors="coerce").dropna()
+        print(f"  {kind} at Q#{at}: detected in {len(d)} of {len(ad)} runs"
+              + (f", delay {d.min():.0f}-{d.max():.0f} queries" if len(d) else ""))
 print(f"Saved: {C.result_path('exp5_runs.csv')}, {C.result_path('exp5_summary.csv')}")

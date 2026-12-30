@@ -19,7 +19,8 @@
 #
 # Settings you can change (environment variables, before the command):
 #   EXPS="1 2 3 4 5"            which experiments
-#   QUERIES_PER_PHASE=1750      stream = 2 x this (smoke: 600)
+#   QUERIES_PER_PHASE=1750      queries before the first popularity shift and after each one (smoke: 600)
+#   SHIFTS=rotate               popularity shifts; SHIFTS=rotate,swap,gradual for three (kinds: see common.py)
 #   REPEATS=3  RAM_FRACS=0.05,0.10,0.20,0.40  POLICIES=adaptive,static,lru   (Exp 5)
 #   FULL_S3_MAX_QUERIES=1000    Exp 2B runs Full object storage on this many queries (0 = all)
 #   ALLOW_OVER_BUDGET=1         allow going over the 50,000 free object-storage requests/month
@@ -44,6 +45,7 @@ case "$MODE" in
   *) echo "mode must be smoke or full"; exit 1 ;;
 esac
 export EXPS="${EXPS:-1 2 3 4 5}"
+export SHIFTS="${SHIFTS:-rotate}"
 export POLICIES="${POLICIES:-adaptive,static,lru}"
 
 RUN="${DATASET}_${MODE}_$(date -u +%Y%m%d-%H%M%S)"
@@ -56,7 +58,7 @@ echo "Run folder: $RESULTS_DIR"
   echo "git: $(git rev-parse --abbrev-ref HEAD 2>/dev/null) $(git rev-parse HEAD 2>/dev/null)"
   echo "uncommitted changes:"; git status --short 2>/dev/null | sed 's/^/  /'
   echo; echo "settings:"
-  for v in DATASET WORKSPACE TIERS_PROFILE S3_PREFIX OCI_REGION OCI_BUCKET QUERIES_PER_PHASE REPEATS RAM_FRACS POLICIES \
+  for v in DATASET WORKSPACE TIERS_PROFILE S3_PREFIX OCI_REGION OCI_BUCKET QUERIES_PER_PHASE SHIFTS REPEATS RAM_FRACS POLICIES \
            FULL_S3_MAX_QUERIES EXPS NPROBE RESIDENT_RAM PARALLEL_FETCH RAM_FILE_COPY SYNC_WRITES STREAM_SEED NEW_STREAM_PER_REPEAT LEGACY_PRICES ALLOW_OVER_BUDGET; do
       echo "  $v=${!v:-}"
   done

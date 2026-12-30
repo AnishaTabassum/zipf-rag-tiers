@@ -23,7 +23,7 @@ store = C.TierStore(ws, {cid: "RAM" for cid in ws["part_path"]})
 for step in range(5):
     C.run_query(ws, store, step)
 
-print(f"3. Running Experiment 1 (Full RAM) on {len(stream)} queries (Drift at Q#{C.DRIFT_AT})...")
+print(f"3. Running Experiment 1 (Full RAM) on {len(stream)} queries ({C.shift_label()})...")
 records = [C.run_query(ws, store, step)[0] for step in range(len(stream))]
 store.close()
 

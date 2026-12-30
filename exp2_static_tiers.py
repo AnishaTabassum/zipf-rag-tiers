@@ -33,7 +33,7 @@ s3 = C.connect_s3(ws) if "s3" in TIERS else None
 def run_benchmark(tier_name, tier, csv_path, n_queries=None):
     n_queries = n_queries or len(stream)
     store = C.TierStore(ws, {cid: tier for cid in ws["part_path"]}, s3=s3)
-    print(f"\n3. Running {tier_name} on {n_queries} queries (Drift at Q#{C.DRIFT_AT})...")
+    print(f"\n3. Running {tier_name} on {n_queries} queries ({C.shift_label()})...")
     records = []
     for step in range(n_queries):
         records.append(C.run_query(ws, store, step)[0])

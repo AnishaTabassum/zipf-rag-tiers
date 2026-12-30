@@ -38,7 +38,7 @@ print(f"   - Tier 1 (RAM): {counts['RAM']} partitions | {ram_mb:.2f} MB")
 print(f"   - Tier 2 (SSD): {counts['SSD']} partitions | {ssd_mb:.2f} MB")
 print(f"   - Tier 3 (S3) : {counts['S3']} partitions | {s3_mb:.2f} MB")
 
-print(f"\n4. Running Exp 3: Static Zipf-Tiering on {len(stream)} queries (Drift at Q#{C.DRIFT_AT})...")
+print(f"\n4. Running Exp 3: Static Zipf-Tiering on {len(stream)} queries ({C.shift_label()})...")
 records = []
 for step in range(len(stream)):
     rec, _ = C.run_query(ws, store, step)

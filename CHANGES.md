@@ -240,3 +240,30 @@ Results from before and after these changes are not directly comparable.
   storage. `estimate_run.py` follows the per-repeat streams.
 - The SSD price covers the GB used by the index. Its speed comes from a much larger
   provisioned volume; say so in the paper.
+
+## More popularity shifts (30 Dec 2026)
+
+The query stream had one popularity shift. `SHIFTS` now sets how many there are and of
+what kind; `QUERIES_PER_PHASE` queries run before the first shift and after each one.
+
+```bash
+SHIFTS=rotate,swap,gradual ALLOW_OVER_BUDGET=1 EXPS=5 bash oracle/run_experiments.sh nq-full full
+```
+
+| Kind | What happens to the popularity ranking |
+|---|---|
+| `rotate` | everything changes at once: the ranking is rolled by half its length (the shift used so far) |
+| `swap` | every other one of the 20 most popular partitions trades places with a rarely used one; the rest stay |
+| `gradual` | the ranking is rolled by a quarter, and queries move to it bit by bit over the first half of the phase |
+| `return` | the ranking of the first phase comes back |
+
+- **The default is still `rotate`**, so runs without `SHIFTS` give the same queries as
+  before, and the finished full run (`nq-full_full_20261229-185544`) stays reproducible.
+- A stream that starts with `rotate` has the same first 3,500 queries as the old one.
+- These shifts are synthetic: the questions are real, their order and popularity are not.
+- "Post-drift" figures cover everything after the **first** shift. With several shifts
+  Exp 5 also reports the mean latency of each phase (`phase0_ms`, `phase1_ms`, ...).
+- `detect_delays` lists the detection delay per shift ("-" = missed), `extra_triggers`
+  counts further triggers after a shift was already detected. Per-query files have a
+  `phase_no` column. Exp 4 prints the delay of every shift.
+- Three shifts double the stream (7,000 queries per run), so a run takes about twice as long.

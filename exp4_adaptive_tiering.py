@@ -110,7 +110,7 @@ cur_ram_mb, cur_ssd_mb, cur_s3_mb = store.tier_mb()
 print(f"   RAM {cur_ram_mb:.2f} MB (budget {ram_budget_mb:.2f}) | SSD {cur_ssd_mb:.2f} MB "
       f"(budget {ssd_budget_mb:.2f}) | S3 {cur_s3_mb:.2f} MB")
 
-print(f"\n4. Running Exp 4: Adaptive Drift-Aware Tiering on {len(stream)} queries (Drift at Q#{C.DRIFT_AT})...")
+print(f"\n4. Running Exp 4: Adaptive Drift-Aware Tiering on {len(stream)} queries ({C.shift_label()})...")
 records = []
 recent_window = deque(maxlen=WINDOW_SIZE)
 rebuild_start = None          # step at which the fresh reference started (None = monitoring)
@@ -195,8 +195,7 @@ mig_cost = (C.QUERIES_PER_MONTH / len(df)) * mig_gets / 1000.0 * C.S3_GET_PER_10
 
 drift_events = [e for e in events if e["reason"].startswith("Drift")]
 false_triggers = [e for e in drift_events if e["step"] < C.DRIFT_AT]
-post_triggers = [e for e in drift_events if e["step"] >= C.DRIFT_AT]
-delay = (post_triggers[0]["step"] - C.DRIFT_AT) if post_triggers else None
+detection = C.shift_detection([e["step"] for e in drift_events])
 pre_checks = df[(df["step"] < C.DRIFT_AT) & ((df["step"] + 1) % CHECK_INTERVAL == 0)]["tvd"].dropna()
 
 print("\n================ EXPERIMENT 4: ADAPTIVE DRIFT-AWARE TIERING (20/30/50 by MB) ================")
@@ -220,14 +219,16 @@ print(f"Drift threshold          : {'auto-calibrated' if AUTO_THRESHOLD else 'fi
 if len(pre_checks):
     print(f"Pre-drift TVD (no drift) : mean {pre_checks.mean():.3f} | max {pre_checks.max():.3f}")
 print(f"False triggers (pre-drift): {len(false_triggers)}")
-print(f"Detection delay          : {delay if delay is not None else 'not detected'} queries after Q#{C.DRIFT_AT}")
+for kind, at, delay in zip(C.SHIFTS, C.SHIFT_STEPS, detection["delays"]):
+    print(f"Detection delay          : {delay if delay is not None else 'not detected'} queries after Q#{at} ({kind})")
+print(f"Extra triggers           : {detection['extra']} (after a shift was already detected)")
 print(f"Rebalance events         : {[(e['step'], e['reason'].split(' (')[0]) for e in events]}")
 print(f"Total Migration          : {sum(e['moved'] for e in events)} partitions | "
       f"{sum(e['moved_mb'] for e in events):.2f} MB | {mig_gets} S3 GETs | {sum(e['ms'] for e in events):.1f} ms")
 print(f"Mean Recall@10           : {df['recall_10'].mean():.4f}")
 print(f"Saved CSV                : {csv_path} (+ exp4_rebalance_events.csv)")
 print("-----------------------------------------------------------------------------------------")
-print(f"Per-Window Mean Latency (500-query windows; drift at Q#{C.DRIFT_AT}):")
+print(f"Per-Window Mean Latency (500-query windows; {C.shift_label()}):")
 for w, grp in df.groupby("window"):
     r, s, o = C.hit_pct(grp)
     print(f"  Window {w} (Q{w*500:4d}-Q{min((w+1)*500-1, len(df)-1):4d}): {grp['latency_ms'].mean():5.2f} ms | "

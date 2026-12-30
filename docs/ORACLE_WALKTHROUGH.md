@@ -473,7 +473,8 @@ Other settings (put them before `bash`, as above):
 | Variable | Default (full) | Meaning |
 |---|---|---|
 | `EXPS` | `1 2 3 4 5` | which experiments |
-| `QUERIES_PER_PHASE` | `1750` | stream = 2 x this, drift at the midpoint (smoke: 600) |
+| `QUERIES_PER_PHASE` | `1750` | queries before the first popularity shift and after each one (smoke: 600) |
+| `SHIFTS` | `rotate` | popularity shifts in order; `rotate,swap,gradual` gives three (see `CHANGES.md`) |
 | `REPEATS` | `3` | Exp 5 repeats |
 | `RAM_FRACS` | `0.05,0.10,0.20,0.40` | Exp 5 RAM budgets (fraction of index size) |
 | `POLICIES` | `adaptive,static,lru` | Exp 5 policies |

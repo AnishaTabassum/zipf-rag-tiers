@@ -39,7 +39,17 @@ Dataset and output (environment variables):
                               manifest.json (size, nprobe); the original 100k
                               bundle has none and runs exactly as before.
   NPROBE=<n>                  override the manifest's nprobe (default 5 without one)
-  QUERIES_PER_PHASE=1750      stream length is 2 x this; drift at the midpoint
+  QUERIES_PER_PHASE=1750      queries before the first popularity shift and after each one
+  SHIFTS=rotate               popularity shifts, in order, comma-separated. The stream
+                              has QUERIES_PER_PHASE x (number of shifts + 1) queries.
+                              The default is the single abrupt shift used so far;
+                              rotate,swap,gradual gives three. Kinds:
+                                rotate   whole ranking changes at once (rolled by half)
+                                swap     every other one of the top 20 partitions trades
+                                         places with a rarely used one; the rest stay
+                                gradual  ranking rolled by a quarter, but queries move to
+                                         it bit by bit over the first half of the phase
+                                return   the ranking of the first phase comes back
   RESULTS_DIR=results         where the experiments write CSVs
   S3_PREFIX=<name>/           object-key prefix, so several datasets can share
                               one bucket (default: dataset name, or none for the
@@ -101,7 +111,14 @@ MANIFEST = _load_manifest()              # None for the original 100k bundle
 DATASET_NAME = MANIFEST["name"] if MANIFEST else "nq-100k (original bundle)"
 NPROBE = int(os.environ.get("NPROBE") or (MANIFEST or {}).get("nprobe", 5))
 QUERIES_PER_PHASE = int(os.environ.get("QUERIES_PER_PHASE", "1750"))
-DRIFT_AT = QUERIES_PER_PHASE             # first post-drift query index
+SHIFT_KINDS = ("rotate", "swap", "gradual", "return")
+SHIFTS = [s.strip().lower() for s in os.environ.get("SHIFTS", "rotate").split(",") if s.strip()]
+if not SHIFTS or any(s not in SHIFT_KINDS for s in SHIFTS):
+    raise ValueError(f"SHIFTS={os.environ.get('SHIFTS')!r}: use one or more of {', '.join(SHIFT_KINDS)}")
+if SHIFTS[0] == "return":
+    raise ValueError("SHIFTS cannot start with 'return': the first ranking is still in use")
+SHIFT_STEPS = [QUERIES_PER_PHASE * (i + 1) for i in range(len(SHIFTS))]   # first query of each new phase
+DRIFT_AT = SHIFT_STEPS[0]                # first query after the first shift ("post-drift" from here on)
 RESULTS_DIR = os.environ.get("RESULTS_DIR", "results")
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
@@ -186,9 +203,13 @@ def price_label():
     return f"per-GB list prices of profile '{PROFILE_NAME}'"
 
 
+def shift_label():
+    return ", ".join(f"{kind} at Q#{at}" for kind, at in zip(SHIFTS, SHIFT_STEPS))
+
+
 def describe_setup():
     return (f"dataset={DATASET_NAME} workspace={WORKSPACE} nprobe={NPROBE} "
-            f"stream=2x{QUERIES_PER_PHASE} results={RESULTS_DIR} | "
+            f"stream={len(SHIFTS) + 1}x{QUERIES_PER_PHASE} shifts={','.join(SHIFTS)} results={RESULTS_DIR} | "
             f"profile={PROFILE_NAME} RAM={RAM_DIR} SSD={SSD_DIR} object={S3_ENDPOINT}/{S3_BUCKET}/{S3_PREFIX} | "
             f"RESIDENT_RAM={int(RESIDENT_RAM)} PARALLEL_FETCH={int(PARALLEL_FETCH)} "
             f"RAM_FILE_COPY={int(RAM_FILE_COPY)} SYNC_WRITES={int(SYNC_WRITES)} LEGACY_PRICES={int(LEGACY_PRICES)} ({price_label()})")
@@ -236,15 +257,35 @@ def _qrels_map(raw_qrels):
 
 def stream_path(num_clusters, seed=STREAM_SEED):
     """Where the query stream of this dataset and stream length is cached."""
-    if MANIFEST is None and QUERIES_PER_PHASE == 1750 and num_clusters == 100 and seed == 42:
+    default_shift = SHIFTS == ["rotate"]
+    if default_shift and MANIFEST is None and QUERIES_PER_PHASE == 1750 and num_clusters == 100 and seed == 42:
         return os.path.join("results", "workload_stream.npy")      # original, committed stream
     version = "v1" if MANIFEST is None else "v2"
+    shifts = "" if default_shift else "_" + "-".join(SHIFTS)     # old streams keep their file name
     return os.path.join(WORKSPACE, "streams",
-                        f"stream_{version}_q{QUERIES_PER_PHASE}_a{ZIPF_ALPHA}_s{seed}.npy")
+                        f"stream_{version}_q{QUERIES_PER_PHASE}_a{ZIPF_ALPHA}_s{seed}{shifts}.npy")
+
+
+def shifted_ranking(order, kind, first_order):
+    """Popularity ranking (hottest first) after one shift of the given kind."""
+    n = len(order)
+    if kind == "rotate":
+        return np.roll(order, n // 2)
+    if kind == "gradual":
+        return np.roll(order, n // 4)
+    if kind == "return":
+        return first_order.copy()
+    # swap: ranks 1, 3, 5, ... trade places with partitions a third of the way down
+    # (not half: after a rotate that is where the previous hot partitions are)
+    k = min(10, n // 6)
+    hot, cold = np.arange(k) * 2, n // 3 + np.arange(k)
+    new = order.copy()
+    new[hot], new[cold] = order[cold], order[hot]
+    return new
 
 
 def make_stream(query_embs, centroids, path=None, seed=STREAM_SEED):
-    """Deterministic Zipf stream with one abrupt drift at the midpoint.
+    """Deterministic Zipf stream with one popularity shift per entry of SHIFTS.
 
     v1 (original 100k bundle, identical to the committed stream): Zipf over
     all partitions; a partition with no query whose nearest centroid it is
@@ -253,7 +294,9 @@ def make_stream(query_embs, centroids, path=None, seed=STREAM_SEED):
     the nearest centroid of at least one query. With many partitions a large
     share have no such query, and v1 would turn their draws into random
     queries, flattening the Zipf curve.
-    In both, the drift rotates the popularity ranking by half its length.
+    The shift kinds are described at the top of this file. Phases are drawn in
+    order from one random generator, so the first two phases of any stream that
+    starts with "rotate" are the same queries as the single-shift stream.
     """
     num_clusters = len(centroids)
     path = path or stream_path(num_clusters, seed)
@@ -266,13 +309,19 @@ def make_stream(query_embs, centroids, path=None, seed=STREAM_SEED):
         ranked = np.arange(num_clusters)
     else:
         ranked = np.array([c for c in range(num_clusters) if len(cluster_to_q[c])])
-    order_p1 = rng.permutation(ranked)
-    order_p2 = np.roll(order_p1, len(ranked) // 2)
+    orders = [rng.permutation(ranked)]
+    for kind in SHIFTS:
+        orders.append(shifted_ranking(orders[-1], kind, orders[0]))
     zipf_weights = 1.0 / (np.arange(1, len(ranked) + 1) ** ZIPF_ALPHA)
     zipf_weights /= zipf_weights.sum()
     stream = []
-    for phase_order in [order_p1, order_p2]:
+    for i, phase_order in enumerate(orders):
         chosen = rng.choice(phase_order, size=QUERIES_PER_PHASE, p=zipf_weights)
+        if i > 0 and SHIFTS[i - 1] == "gradual":
+            # share of queries from the new ranking grows from 0 to 1 over half the phase
+            before = rng.choice(orders[i - 1], size=QUERIES_PER_PHASE, p=zipf_weights)
+            new_share = np.arange(QUERIES_PER_PHASE) / (QUERIES_PER_PHASE / 2)
+            chosen = np.where(rng.random(QUERIES_PER_PHASE) < new_share, chosen, before)
         for c in chosen:
             candidates = cluster_to_q[c]
             if len(candidates) == 0:
@@ -695,6 +744,23 @@ class TierStore:
 # ---------------------------------------------------------------------------
 # Query execution and summaries
 # ---------------------------------------------------------------------------
+def shift_detection(trigger_steps):
+    """Match the steps where a controller reported drift to the shifts.
+
+    delays: queries from each shift to the first trigger before the next shift
+    (None = missed); extra: further triggers in those phases; false: triggers
+    before the first shift. For a gradual shift the delay counts from the start
+    of the ramp, and extra triggers can be the controller following the ramp.
+    """
+    ends = SHIFT_STEPS[1:] + [float("inf")]
+    delays, extra = [], 0
+    for start, end in zip(SHIFT_STEPS, ends):
+        hits = [t for t in trigger_steps if start <= t < end]
+        delays.append(hits[0] - start if hits else None)
+        extra += max(len(hits) - 1, 0)
+    return {"delays": delays, "extra": extra, "false": sum(t < DRIFT_AT for t in trigger_steps)}
+
+
 def run_query(ws, store, step):
     """Run query number `step` of the stream against `store`."""
     q_idx = ws["stream"][step]
@@ -720,6 +786,7 @@ def run_query(ws, store, step):
     return {
         "step": step,
         "window": step // 500,
+        "phase_no": step // QUERIES_PER_PHASE,      # 0 = before the first shift, 1 = after it, ...
         "phase": "Pre-Drift" if step < DRIFT_AT else "Post-Drift",
         "latency_ms": service_ms,
         "service_ms": service_ms,
